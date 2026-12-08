@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#12203A;--blue:#1D4E9A;--yellow:#F2B705;--paper:#F2F5F9;--white:#FAFBFD;--muted:#4A5873;--muted-d:#B4C0D6}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#12203A;font-family:'Source Sans 3',Arial,sans-serif}
+h1,h2,h3{font-family:'Archivo',Arial,sans-serif}
+.scene{position:absolute;left:0;top:0;width:1080px;height:1920px;overflow:hidden;visibility:hidden;opacity:0}
+.dark{background:var(--ink);color:#F2F5F9}
+.paper{background:var(--paper);color:var(--ink)}
+.white{background:var(--white);color:var(--ink)}
+.eb{font-size:34px;font-weight:600;letter-spacing:5px;color:var(--blue)}
+.dark .eb{color:var(--yellow)}
+
+/* rodapé e progresso */
+#foot{position:absolute;left:90px;bottom:54px;font-size:30px;color:#6B7A94;z-index:100}
+#bar{position:absolute;left:0;bottom:0;height:12px;width:0;background:var(--yellow);z-index:101}
+#endfade{position:absolute;inset:0;background:#12203A;opacity:0;z-index:200}
+
+.chip{background:var(--white);border-radius:22px;height:128px;display:flex;align-items:center;justify-content:center;padding:0 30px}
+.chip img{display:block}
+
+/* 0 capa */
+#s0 .accent{position:absolute;left:0;top:0;width:24px;height:1500px;background:var(--yellow);transform-origin:top}
+#s0 .logos{position:absolute;left:90px;top:170px;display:flex;gap:16px}
+#s0 .txt{position:absolute;left:90px;top:620px;width:900px}
+#s0 h1{font-size:170px;font-weight:800;line-height:1.0;letter-spacing:-2px}
+#s0 h1 .y{color:var(--yellow)}
+#s0 .sub{font-size:48px;color:var(--muted-d);margin-top:50px;line-height:1.3;width:860px}
+#s0 .band{position:absolute;left:0;right:0;bottom:0;height:380px;background:var(--blue);transform-origin:left;border-top:14px solid var(--yellow);display:flex;align-items:center;padding:0 90px}
+#s0 .band p{font-size:40px;font-weight:600;letter-spacing:5px;color:#fff}
+
+/* 1 números */
+#s1{padding:170px 90px}
+#s1 h2{font-size:96px;font-weight:800;line-height:1.05;margin-top:16px}
+#s1 .list{margin-top:56px;display:flex;flex-direction:column;gap:26px}
+#s1 .st{background:var(--white);border-radius:32px;border-top:10px solid var(--yellow);height:232px;display:flex;align-items:center;gap:36px;padding:0 44px}
+#s1 .num{font-family:'Archivo',Arial,sans-serif;font-size:128px;font-weight:800;color:var(--blue);width:310px;flex:none;line-height:1;white-space:nowrap}
+#s1 .lab{font-size:50px;font-weight:600;line-height:1.1}
+#s1 .lab small{display:block;font-size:34px;font-weight:400;color:var(--muted);margin-top:10px;line-height:1.2}
+#s1 .note{margin-top:46px;border-left:10px solid var(--yellow);padding:6px 0 6px 30px;font-size:40px;line-height:1.25}
+
+/* 2 calendário */
+#s2{padding:170px 90px}
+#s2 h2{font-size:78px;font-weight:800;line-height:1.05;margin-top:16px;white-space:nowrap}
+#s2 .tl{position:absolute;left:90px;right:90px;top:420px}
+#s2 .line{position:absolute;left:235px;top:20px;width:8px;height:1320px;background:var(--blue);transform-origin:top;border-radius:4px}
+#s2 .row{position:relative;height:222px}
+#s2 .dt{position:absolute;left:0;top:0;width:200px;text-align:right}
+#s2 .day{font-family:'Archivo',Arial,sans-serif;font-size:100px;font-weight:800;line-height:1}
+#s2 .mon{font-size:30px;font-weight:600;letter-spacing:4px;color:var(--blue)}
+#s2 .dot{position:absolute;left:222px;top:26px;width:34px;height:34px;border-radius:50%;background:var(--yellow);border:6px solid var(--ink)}
+#s2 .tx{position:absolute;left:300px;top:0;width:600px}
+#s2 .tx h3{font-size:46px;font-weight:700;line-height:1.1}
+#s2 .tx p{font-size:34px;color:var(--muted);margin-top:8px;line-height:1.2}
+
+/* eventos */
+.ev{padding:170px 90px 170px;display:flex;flex-direction:column}
+.ev h2{font-size:122px;font-weight:800;line-height:1.02;letter-spacing:-1px;margin-top:22px}
+.ev .lead{font-size:50px;line-height:1.26;color:var(--muted);margin-top:40px}
+#s4 h2{font-size:96px}
+.ev .facts{margin-top:auto;background:var(--ink);color:#F2F5F9;border-radius:40px;padding:26px 52px}
+.ev .f{padding:26px 0;border-top:3px solid #2B3E66}
+.ev .f:first-child{border-top:none}
+.ev .k{font-size:30px;font-weight:600;letter-spacing:4px;color:var(--yellow)}
+.ev .v{font-size:44px;font-weight:600;line-height:1.2;margin-top:8px}
+
+/* quote */
+#s6 .mark{position:absolute;left:90px;top:300px;font-family:'Archivo',Arial,sans-serif;font-size:420px;font-weight:800;color:var(--yellow);line-height:1}
+#s6 .q{position:absolute;left:90px;top:620px;width:900px;font-family:'Archivo',Arial,sans-serif;font-size:72px;font-weight:700;line-height:1.18}
+#s6 .who{position:absolute;left:90px;top:1330px;width:900px;font-size:44px;color:var(--muted-d);line-height:1.3}
+#s6 .who b{color:#fff;font-weight:600}
+#s6 .tag{position:absolute;left:90px;top:170px}
+
+/* 8 outras ações */
+#s8{padding:170px 90px}
+#s8 h2{font-size:100px;font-weight:800;line-height:1.05;margin-top:16px}
+#s8 .acts{margin-top:44px}
+#s8 .a{padding:30px 0 28px;border-top:3px solid #D5DCE8}
+#s8 .a:last-child{border-bottom:3px solid #D5DCE8}
+#s8 .w{font-size:30px;font-weight:600;letter-spacing:4px;color:var(--blue)}
+#s8 h3{font-size:48px;font-weight:700;line-height:1.1;margin-top:10px}
+#s8 .d{font-size:34px;color:var(--muted);margin-top:10px;line-height:1.22}
+
+/* 9 patrocinadores */
+#s9{padding:150px 90px}
+#s9 h2{font-size:84px;font-weight:800;line-height:1.05;margin-top:14px}
+#s9 .lbl{font-size:30px;font-weight:600;letter-spacing:4px;color:var(--blue);margin-top:40px}
+#s9 .inst{display:flex;gap:20px;margin-top:16px}
+#s9 .inst .chip{background:var(--paper);height:140px;padding:0 36px}
+#s9 .wall{display:grid;grid-template-columns:repeat(3,290px);gap:20px 20px;margin-top:16px;justify-content:space-between}
+#s9 .lw{background:#fff;border:2px solid #E1E8F3;border-radius:22px;height:172px;display:flex;align-items:center;justify-content:center}
+#s9 .lw img{max-width:236px;max-height:116px;object-fit:contain;display:block}
+
+/* 10 fechamento */
+#s10{padding:170px 90px}
+#s10 h2{font-size:112px;font-weight:800;line-height:1.02;margin-top:20px}
+#s10 .sub{font-size:44px;color:var(--muted-d);margin-top:30px;line-height:1.28}
+#s10 .qr{position:absolute;left:260px;top:690px;width:560px;background:#fff;border-radius:36px;padding:40px;display:flex;flex-direction:column;align-items:center;gap:22px}
+#s10 .qr img{width:480px;height:480px;display:block}
+#s10 .qr p{font-size:40px;font-weight:600;color:var(--ink)}
+#s10 .ct{position:absolute;left:90px;top:1350px;width:900px;font-size:42px;line-height:1.3;color:#F2F5F9;text-align:center}
+#s10 .share{position:absolute;left:90px;top:1520px;width:900px;font-size:46px;font-weight:600;color:var(--yellow);line-height:1.2;text-align:center}
+#s10 .logos{position:absolute;left:90px;top:1630px;width:900px;display:flex;gap:16px;justify-content:center}
+#s10 .logos .chip{height:118px;padding:0 26px}
+</style>
+</head>
+<body>
+
+<!-- 0 CAPA -->
+<section class="scene dark" id="s0">
+  <div class="accent"></div>
+  <div class="logos">
+    <div class="chip"><img src="assets/logo-abee-mt.png" alt="ABEE-MT" style="width:93px;height:86px"></div>
+    <div class="chip"><img src="assets/logo-crea-mt.png" alt="CREA-MT" style="width:273px;height:58px"></div>
+    <div class="chip"><img src="assets/logo-mutua.png" alt="Mútua-MT" style="width:216px;height:54px"></div>
+  </div>
+  <div class="txt">
+    <h1><span class="l1">Agenda de</span><br><span class="l2">eventos</span><br><span class="y l3">2026</span></h1>
+    <p class="sub">O que a ABEE-MT realizou pelos engenheiros eletricistas de Mato Grosso.</p>
+  </div>
+  <div class="band"><p>PRESTAÇÃO DE CONTAS AOS ASSOCIADOS</p></div>
+</section>
+
+<!-- 1 NÚMEROS -->
+<section class="scene paper" id="s1">
+  <p class="eb">PANORAMA</p>
+  <h2>O ano em números</h2>
+  <div class="list">
+    <div class="st"><span class="num" data-to="5">0</span><span class="lab">eventos próprios<small>Simpósio, webinar, workshop, fórum e lançamento</small></span></div>
+    <div class="st"><span class="num" data-to="6">0</span><span class="lab">datas no calendário<small>De abril a novembro</small></span></div>
+    <div class="st"><span class="num" data-to="3">0</span><span class="lab">cidades<small>Cuiabá, Rondonópolis, Sorriso e online</small></span></div>
+    <div class="st"><span class="num" data-to="200" data-suf="+">0</span><span class="lab">participantes<small>Somados nos eventos do ano</small></span></div>
+  </div>
+  <p class="note">O FMEES e o lançamento da Tabela tiveram apoio financeiro do CREA-MT.</p>
+</section>
+
+<!-- 2 CALENDÁRIO -->
+<section class="scene white" id="s2">
+  <p class="eb">CALENDÁRIO</p>
+  <h2>Seis datas em 2026</h2>
+  <div class="tl">
+    <div class="line"></div>
+    <div class="row"><div class="dt"><p class="day">11</p><p class="mon">ABRIL</p></div><span class="dot"></span><div class="tx"><h3>Simpósio de Raios</h3><p>Cuiabá · UFMT</p></div></div>
+    <div class="row"><div class="dt"><p class="day">4</p><p class="mon">AGOSTO</p></div><span class="dot"></span><div class="tx"><h3>Webinar sobre carregadores veiculares</h3><p>Online</p></div></div>
+    <div class="row"><div class="dt"><p class="day">12</p><p class="mon">AGOSTO</p></div><span class="dot"></span><div class="tx"><h3>Redes Subterrâneas de Distribuição</h3><p>Workshop · Cuiabá</p></div></div>
+    <div class="row"><div class="dt"><p class="day">28</p><p class="mon">SETEMBRO</p></div><span class="dot"></span><div class="tx"><h3>FMEES 2026</h3><p>Cuiabá · Casarão 154</p></div></div>
+    <div class="row"><div class="dt"><p class="day">30</p><p class="mon">SETEMBRO</p></div><span class="dot"></span><div class="tx"><h3>FMEES 2026</h3><p>Rondonópolis · Corpal</p></div></div>
+    <div class="row"><div class="dt"><p class="day">23</p><p class="mon">NOVEMBRO</p></div><span class="dot"></span><div class="tx"><h3>Lançamento da Tabela de Honorários</h3><p>Cuiabá, Sorriso, Rondonópolis e online</p></div></div>
+  </div>
+</section>
+
+<!-- 3 SIMPÓSIO -->
+<section class="scene paper ev" id="s3">
+  <p class="eb">11 DE ABRIL · CUIABÁ</p>
+  <h2>Simpósio de Raios</h2>
+  <p class="lead">Proteção contra descargas atmosféricas (SPDA) e as mudanças da NBR 5419, versões 2015 e 2026.</p>
+  <div class="facts">
+    <div class="f"><p class="k">LOCAL</p><p class="v">Auditório João Barbuíno Curvo Neto (FAET), UFMT</p></div>
+    <div class="f"><p class="k">PALESTRANTE</p><p class="v">Prof. Hélio Sueta, IEE/USP</p></div>
+    <div class="f"><p class="k">HORÁRIO</p><p class="v">Sábado, das 8h às 17h</p></div>
+    <div class="f"><p class="k">APOIO</p><p class="v">CCR Montagens Industriais</p></div>
+  </div>
+</section>
+
+<!-- 4 WORKSHOP -->
+<section class="scene paper ev" id="s4">
+  <p class="eb">12 DE AGOSTO · CUIABÁ</p>
+  <h2>Redes Subterrâneas de Distribuição</h2>
+  <p class="lead">Workshop técnico presencial para os profissionais da engenharia elétrica de Mato Grosso.</p>
+  <div class="facts">
+    <div class="f"><p class="k">DATA</p><p class="v">12 de agosto de 2026</p></div>
+    <div class="f"><p class="k">CIDADE</p><p class="v">Cuiabá</p></div>
+    <div class="f"><p class="k">FORMATO</p><p class="v">Presencial</p></div>
+  </div>
+</section>
+
+<!-- 5 FMEES -->
+<section class="scene paper ev" id="s5">
+  <p class="eb">28 E 30 DE SETEMBRO</p>
+  <h2>FMEES 2026</h2>
+  <p class="lead">Fórum Mato-Grossense de Engenharia Elétrica e Energias Sustentáveis. Tema: armazenamento de energia em baterias (BESS).</p>
+  <div class="facts">
+    <div class="f"><p class="k">CUIABÁ · 28 DE SETEMBRO</p><p class="v">Casarão 154</p></div>
+    <div class="f"><p class="k">RONDONÓPOLIS · 30 DE SETEMBRO</p><p class="v">Espaço Gourmet Corpal</p></div>
+    <div class="f"><p class="k">APOIO</p><p class="v">CREA-MT (Edital nº 001/2026) e Mútua-MT</p></div>
+  </div>
+</section>
+
+<!-- 6 CITAÇÃO -->
+<section class="scene dark" id="s6">
+  <p class="eb tag">FMEES 2026</p>
+  <p class="mark">“</p>
+  <p class="q">O armazenamento de energia abre um novo horizonte para o mercado. Mato Grosso tem grande potencial para avançar nessa área.</p>
+  <p class="who"><b>Robson Vaz</b><br>presidente da ABEE-MT</p>
+</section>
+
+<!-- 7 TABELA -->
+<section class="scene paper ev" id="s7">
+  <p class="eb">23 DE NOVEMBRO<br>DIA DO ENGENHEIRO ELETRICISTA</p>
+  <h2>Lançamento da Tabela de Honorários</h2>
+  <p class="lead">Referência técnica e econômica para a remuneração dos serviços da engenharia elétrica.</p>
+  <div class="facts">
+    <div class="f"><p class="k">LOCAIS</p><p class="v">Auditórios do CREA-MT em Cuiabá, Sorriso e Rondonópolis</p></div>
+    <div class="f"><p class="k">FORMATO</p><p class="v">Presencial, com transmissão ao vivo</p></div>
+    <div class="f"><p class="k">APOIO</p><p class="v">CREA-MT, Edital nº 001/2026</p></div>
+  </div>
+</section>
+
+<!-- 8 OUTRAS AÇÕES -->
+<section class="scene white" id="s8">
+  <p class="eb">ALÉM DOS EVENTOS</p>
+  <h2>Outras ações</h2>
+  <div class="acts">
+    <div class="a"><p class="w">24 DE ABRIL</p><h3>Moção de aplausos na ALMT</h3><p class="d">A diretoria recebeu moção de aplausos na Assembleia Legislativa.</p></div>
+    <div class="a"><p class="w">4 DE AGOSTO</p><h3>Webinar: carregadores veiculares</h3><p class="d">Encontro online para os profissionais de engenharia elétrica.</p></div>
+    <div class="a"><p class="w">PODCAST MÍDIAJUR · ELEIÇÕES DO CREA-MT</p><h3>Entrevistas com os candidatos</h3><p class="d">Agenda organizada pela ABEE-MT antes da eleição de 3 de julho.</p></div>
+    <div class="a"><p class="w">PODCAST MÍDIAJUR</p><h3>O corte da mini GD em MT</h3><p class="d">Conversa sobre o corte da minigeração distribuída.</p></div>
+    <div class="a"><p class="w">AO LONGO DO ANO</p><h3>Treinamentos com a CCR</h3><p class="d">Treinamentos técnicos em parceria com a CCR Montagens Industriais.</p></div>
+  </div>
+</section>
+
+<!-- 9 PATROCINADORES -->
+<section class="scene white" id="s9">
+  <p class="eb">PARCERIAS</p>
+  <h2>Quem esteve com a ABEE-MT</h2>
+  <p class="lbl l1">APOIO INSTITUCIONAL</p>
+  <div class="inst">
+    <div class="chip"><img src="assets/logo-crea-mt.png" alt="CREA-MT" style="width:330px;height:70px"></div>
+    <div class="chip"><img src="assets/logo-mutua.png" alt="Mútua-MT" style="width:304px;height:76px"></div>
+  </div>
+  <p class="lbl l2">PATROCINADORES DO FMEES 2026</p>
+  <div class="wall">
+    <div class="lw"><img src="assets/sp_belenergy.png" alt="BelEnergy"></div>
+    <div class="lw"><img src="assets/sp_caberlin.png" alt="Caberlin Engenharia"></div>
+    <div class="lw"><img src="assets/sp_ccr_dark.svg" alt="CCR Montagens Industriais" style="width:236px;height:41px"></div>
+    <div class="lw"><img src="assets/sp_condutive.png" alt="Condutive"></div>
+    <div class="lw"><img src="assets/sp_dcco.png" alt="DCCO"></div>
+    <div class="lw"><img src="assets/sp_e4uatro.png" alt="e4uatro"></div>
+    <div class="lw"><img src="assets/sp_gdpro.png" alt="GD PRO"></div>
+    <div class="lw"><img src="assets/sp_miese.png" alt="MIESE Energia Solar"></div>
+    <div class="lw"><img src="assets/sp_ruah.png" alt="RUAH Engenharia"></div>
+    <div class="lw"><img src="assets/sp_solvaz.png" alt="Solvaz Engenharia e Consultoria"></div>
+    <div class="lw"><img src="assets/sp_sonare.png" alt="Sonare Engenharia"></div>
+    <div class="lw"><img src="assets/sp_standart.png" alt="Standart Engenharia Elétrica"></div>
+    <div class="lw"><img src="assets/sp_sungrow.png" alt="Sungrow"></div>
+    <div class="lw"><img src="assets/sp_vogel.png" alt="Vogel Engenharia e Consultoria"></div>
+    <div class="lw"><img src="assets/sp_weg.png" alt="WEG"></div>
+  </div>
+</section>
+
+<!-- 10 FECHAMENTO -->
+<section class="scene dark" id="s10">
+  <p class="eb">ASSOCIE-SE</p>
+  <h2>Faça parte da ABEE-MT</h2>
+  <p class="sub">Desde 1981 representando os engenheiros eletricistas de Mato Grosso.</p>
+  <div class="qr"><img src="assets/qr-abeemt.svg" alt="QR code para www.abeemt.org.br"><p>www.abeemt.org.br</p></div>
+  <div class="ct"><p>@abee_mt · (65) 99281-2397</p><p>contato.abeemt@gmail.com</p></div>
+  <p class="share">Compartilhe com os colegas engenheiros.</p>
+  <div class="logos">
+    <div class="chip"><img src="assets/logo-abee-mt.png" alt="ABEE-MT" style="width:84px;height:78px"></div>
+    <div class="chip"><img src="assets/logo-crea-mt.png" alt="CREA-MT" style="width:250px;height:53px"></div>
+    <div class="chip"><img src="assets/logo-mutua.png" alt="Mútua-MT" style="width:200px;height:50px"></div>
+  </div>
+</section>
+
+<div id="foot">ABEE-MT · Agenda de eventos 2026</div>
+<div id="bar"></div>
+<div id="endfade"></div>
+
+<script>
+const scenes=[...document.querySelectorAll('.scene')];
+const D=[5,7,10.5,6.5,5.5,7,5,7,10.5,10,8];
+const XF=0.45, starts=[]; let acc=0; D.forEach(d=>{starts.push(acc);acc+=d;});
+const TOTAL=acc;
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const E=p=>1-Math.pow(1-p,3);
+const tws=[];
+function fx(i,sel,at,kind,o={}){
+  const els=typeof sel==='string'?[...scenes[i].querySelectorAll(sel)]:[sel];
+  els.forEach((el,k)=>tws.push({i,el,at:at+k*(o.stagger||0),dur:o.dur||0.6,kind,o}));
+}
+function apply(tw,lt){
+  const raw=clamp((lt-tw.at)/tw.dur), p=E(raw), e=tw.el, o=tw.o;
+  switch(tw.kind){
+    case 'rise': e.style.opacity=p; e.style.transform='translateY('+((1-p)*(o.dist??50))+'px)'; break;
+    case 'fade': e.style.opacity=p; break;
+    case 'pop': e.style.opacity=clamp(p*1.5); e.style.transform='scale('+(0.7+0.3*p)+')'; break;
+    case 'growY': e.style.transform='scaleY('+p+')'; break;
+    case 'growX': e.style.transform='scaleX('+p+')'; break;
+    case 'count': e.textContent=Math.round(p*(+e.dataset.to))+(raw>=1?(e.dataset.suf||''):''); break;
+  }
+}
+
+/* ---- coreografia ---- */
+// 0 capa
+fx(0,'.accent',0.1,'growY',{dur:1.2});
+fx(0,'.logos .chip',0.3,'rise',{stagger:0.18,dur:0.7,dist:40});
+fx(0,'.l1',0.9,'rise',{dur:0.7,dist:60});
+fx(0,'.l2',1.2,'rise',{dur:0.7,dist:60});
+fx(0,'.l3',1.5,'rise',{dur:0.7,dist:60});
+fx(0,'.sub',2.2,'rise',{dur:0.7});
+fx(0,'.band',0.6,'growX',{dur:1.1});
+fx(0,'.band p',1.8,'fade',{dur:0.8});
+// 1 números
+fx(1,'.eb',0.2,'fade'); fx(1,'h2',0.3,'rise');
+fx(1,'.st',0.8,'rise',{stagger:0.9,dur:0.7,dist:60});
+fx(1,'.num',0.9,'count',{stagger:0.9,dur:1.0});
+fx(1,'.note',4.7,'rise');
+// 2 calendário
+fx(2,'.eb',0.2,'fade'); fx(2,'h2',0.3,'rise');
+fx(2,'.line',0.6,'growY',{dur:7.0});
+fx(2,'.row',0.8,'rise',{stagger:1.1,dur:0.7,dist:40});
+// eventos 3,4,5,7
+[[3,4],[4,3],[5,3],[7,3]].forEach(([i,n])=>{
+  fx(i,'.eb',0.2,'fade'); fx(i,'h2',0.35,'rise',{dur:0.7,dist:60}); fx(i,'.lead',1.1,'rise');
+  fx(i,'.facts',1.9,'rise',{dur:0.7,dist:70});
+  fx(i,'.f',2.2,'rise',{stagger:0.5,dur:0.6,dist:30});
+});
+// 6 citação
+fx(6,'.tag',0.2,'fade'); fx(6,'.mark',0.3,'pop',{dur:0.7}); fx(6,'.q',0.7,'rise',{dur:0.9,dist:60}); fx(6,'.who',2.3,'rise');
+// 8 outras ações
+fx(8,'.eb',0.2,'fade'); fx(8,'h2',0.3,'rise');
+fx(8,'.a',0.9,'rise',{stagger:1.3,dur:0.7,dist:40});
+// 9 parceiros
+fx(9,'.eb',0.2,'fade'); fx(9,'h2',0.3,'rise');
+fx(9,'.l1',0.9,'fade'); fx(9,'.inst .chip',1.1,'pop',{stagger:0.35,dur:0.6});
+fx(9,'.l2',2.5,'fade'); fx(9,'.lw',2.8,'pop',{stagger:0.28,dur:0.5});
+// 10 fechamento
+fx(10,'.eb',0.2,'fade'); fx(10,'h2',0.3,'rise',{dur:0.8}); fx(10,'.sub',1.0,'rise');
+fx(10,'.qr',1.8,'pop',{dur:0.8}); fx(10,'.ct',2.6,'rise'); fx(10,'.share',3.6,'rise');
+fx(10,'.logos .chip',4.2,'rise',{stagger:0.2,dur:0.6,dist:30});
+
+const darkScenes=new Set([0,6,10]);
+function render(t){
+  let cur=0;
+  scenes.forEach((s,i)=>{
+    const lt=t-starts[i];
+    const end=i<scenes.length-1?starts[i+1]+XF:TOTAL+1;
+    const vis=t>=starts[i]&&t<=end;
+    s.style.visibility=vis?'visible':'hidden';
+    s.style.opacity=i===0?1:E(clamp(lt/XF));
+    s.style.zIndex=i+1;
+    if(vis) cur=i;
+  });
+  tws.forEach(tw=>{ if(scenes[tw.i].style.visibility==='visible') apply(tw,t-starts[tw.i]); });
+  document.getElementById('foot').style.color=darkScenes.has(cur)?'#8FA0BF':'#6B7A94';
+  document.getElementById('bar').style.width=(clamp(t/TOTAL)*1080)+'px';
+  document.getElementById('endfade').style.opacity=clamp((t-(TOTAL-0.6))/0.6);
+}
+window.render=render; window.TOTAL=TOTAL; window.STARTS=starts; window.DUR=D;
+render(0);
+</script>
+</body>
+</html>
