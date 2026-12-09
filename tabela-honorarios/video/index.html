@@ -291,20 +291,16 @@ function apply(tw,lt){
     case 'pop': e.style.opacity=clamp(p*1.5); e.style.transform='scale('+(0.7+0.3*p)+')'; break;
     case 'growY': e.style.transform='scaleY('+p+')'; break;
     case 'growX': e.style.transform='scaleX('+p+')'; break;
+    case 'drift': e.style.transform='translateY('+(-(o.dist??28)*p)+'px)'; break;
     case 'count': e.textContent=Math.round(p*(+e.dataset.to))+(raw>=1?(e.dataset.suf||''):''); break;
   }
 }
 
 /* ---- coreografia ---- */
 // 0 capa
-fx(0,'.accent',0.1,'growY',{dur:1.2});
-fx(0,'.logos .chip',0.3,'rise',{stagger:0.18,dur:0.7,dist:40});
-fx(0,'.l1',0.9,'rise',{dur:0.7,dist:60});
-fx(0,'.l2',1.2,'rise',{dur:0.7,dist:60});
-fx(0,'.l3',1.5,'rise',{dur:0.7,dist:60});
-fx(0,'.sub',2.2,'rise',{dur:0.7});
-fx(0,'.band',0.6,'growX',{dur:1.1});
-fx(0,'.band p',1.8,'fade',{dur:0.8});
+// a capa já aparece pronta no primeiro quadro (a miniatura do WhatsApp usa o quadro 0)
+fx(0,'.txt',0,'drift',{dur:5,dist:30});
+fx(0,'.logos',0,'drift',{dur:5,dist:-14});
 // 1 números
 fx(1,'.eb',0.2,'fade'); fx(1,'h2',0.3,'rise');
 fx(1,'.st',0.8,'rise',{stagger:0.9,dur:0.7,dist:60});
@@ -348,6 +344,7 @@ function render(t){
   });
   tws.forEach(tw=>{ if(scenes[tw.i].style.visibility==='visible') apply(tw,t-starts[tw.i]); });
   document.getElementById('foot').style.color=darkScenes.has(cur)?'#8FA0BF':'#6B7A94';
+  document.getElementById('foot').style.visibility=cur===0?'hidden':'visible';
   document.getElementById('bar').style.width=(clamp(t/TOTAL)*1080)+'px';
   document.getElementById('endfade').style.opacity=clamp((t-(TOTAL-0.6))/0.6);
 }

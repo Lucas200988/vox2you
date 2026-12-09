@@ -2,6 +2,8 @@
 
 Vídeo vertical (1080x1920, 82 s, sem áudio) para compartilhar no WhatsApp.
 
+- `capa-agenda-abee-mt-2026.png`: capa em 1080x1920. O vídeo já começa com esta capa pronta,
+  então a miniatura do WhatsApp (primeiro quadro) sai com ela.
 - `agenda-abee-mt-2026-com-musica.mp4`: versão final com trilha (cerca de 5 MB).
 - `agenda-abee-mt-2026.mp4`: a mesma versão, sem áudio (cerca de 3 MB).
 - `musica/compose.py`: trilha original sintetizada em Python (numpy e scipy), 96 BPM, dó maior.
