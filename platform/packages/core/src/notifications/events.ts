@@ -109,6 +109,20 @@ export async function notificationForEvent(
         email: false,
       }
     }
+    case 'channel.disconnected': {
+      const managers = await service.unitManagers(event.tenantId, event.unitId)
+      const phone = str('phone')
+      return {
+        tenantId: event.tenantId,
+        unitId: event.unitId,
+        userIds: managers,
+        kind: 'system',
+        title: `WhatsApp desconectado${phone ? ` (+${phone})` : ''}`,
+        body: 'O agente parou de receber mensagens. Em Configurações → Integrações, gere um novo QR Code e leia com o celular.',
+        link: '/settings?tab=integrations',
+        dedupeKey: `channel_down:${event.aggregateId}`,
+      }
+    }
     default:
       return null
   }

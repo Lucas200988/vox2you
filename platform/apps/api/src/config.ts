@@ -18,6 +18,13 @@ const EnvSchema = z.object({
   INBOUND_INLINE: z.enum(['0', '1']).default('0'),
   /** Optional bearer token required by GET /metrics (Prometheus). Empty = open (keep it off the public edge). */
   METRICS_TOKEN: z.string().optional(),
+  /** WhatsApp by QR code: Evolution API gateway on the internal network (empty = feature off) */
+  EVOLUTION_URL: z.string().optional(),
+  EVOLUTION_API_KEY: z.string().optional(),
+  /** Shared secret the gateway sends on webhooks (header x-vox-webhook-token) */
+  EVOLUTION_WEBHOOK_TOKEN: z.string().optional(),
+  /** URL the gateway calls back; internal Docker address of this API */
+  EVOLUTION_WEBHOOK_URL: z.string().default('http://api:4000/webhooks/evolution'),
 })
 
 export type ApiConfig = z.infer<typeof EnvSchema>

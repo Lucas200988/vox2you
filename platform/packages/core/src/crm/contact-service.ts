@@ -30,7 +30,11 @@ export class ContactService {
       return { contact: existing.contact, created: false }
     }
 
-    const phone = input.channel === 'whatsapp' ? normalizePhone(input.externalId) : null
+    // `lid:<id>` = WhatsApp hid the phone (QR-code channel): never mistake the id for a number
+    const phone =
+      input.channel === 'whatsapp' && !input.externalId.startsWith('lid:')
+        ? normalizePhone(input.externalId)
+        : null
     let contact = phone
       ? await tx.contact.findFirst({ where: { tenantId: ctx.tenantId, phone, isAnonymized: false } })
       : null

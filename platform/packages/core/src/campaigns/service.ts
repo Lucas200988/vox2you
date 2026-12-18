@@ -350,8 +350,14 @@ export class CampaignService {
       })
       return result
     }
+    // Mass sends only on the official API: a number linked by QR code would risk being banned
     const channel = await this.db.channel.findFirst({
-      where: { unitId: c.unitId, kind: 'whatsapp', status: 'active' },
+      where: {
+        unitId: c.unitId,
+        kind: 'whatsapp',
+        status: 'active',
+        provider: { not: 'evolution' },
+      },
       orderBy: { createdAt: 'asc' },
     })
     if (!channel) {

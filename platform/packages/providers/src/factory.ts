@@ -8,6 +8,7 @@ import { HashEmbeddingProvider } from './embedding/hash.js'
 import { MetaCloudApiProvider } from './messaging/meta-cloud.js'
 import { MetaMessengerProvider } from './messaging/meta-messenger.js'
 import { MockMessagingProvider } from './messaging/mock.js'
+import { EvolutionProvider, type EvolutionGatewayConfig } from './messaging/evolution.js'
 import { OpenAIWhisperProvider } from './stt/openai-whisper.js'
 import { MockSttProvider } from './stt/mock.js'
 import { InternalCalendarProvider } from './calendar/internal.js'
@@ -45,6 +46,11 @@ export interface ProviderEnv {
   WHATSAPP_APP_SECRET?: string
   WHATSAPP_VERIFY_TOKEN?: string
   WHATSAPP_GRAPH_VERSION?: string
+  /** Evolution API gateway (WhatsApp by QR code), internal URL e.g. http://evolution:8080 */
+  EVOLUTION_URL?: string
+  EVOLUTION_API_KEY?: string
+  /** Shared secret the gateway sends back on webhooks (header x-vox-webhook-token) */
+  EVOLUTION_WEBHOOK_TOKEN?: string
   CALENDAR_PROVIDER?: string
   GOOGLE_SERVICE_ACCOUNT_JSON?: string
   GOOGLE_CALENDAR_ID?: string
@@ -94,6 +100,18 @@ export function defaultModelRouting(env: ProviderEnv): ModelRouting {
     summarize: fast,
     evaluate: evalModel,
     copilot: smart,
+  }
+}
+
+/** Gateway settings for WhatsApp by QR code, or undefined when the gateway is not configured. */
+export function evolutionConfigFromEnv(
+  env: ProviderEnv,
+): (EvolutionGatewayConfig & { webhookToken?: string }) | undefined {
+  if (!env.EVOLUTION_URL || !env.EVOLUTION_API_KEY) return undefined
+  return {
+    baseUrl: env.EVOLUTION_URL,
+    apiKey: env.EVOLUTION_API_KEY,
+    webhookToken: env.EVOLUTION_WEBHOOK_TOKEN || undefined,
   }
 }
 
@@ -290,8 +308,30 @@ export function createProvidersFromEnv(
           verifyToken: env.MESSENGER_VERIFY_TOKEN,
         })
       : undefined
-  const messagingFor: Providers['messagingFor'] = (channel) =>
-    channel.provider === 'meta_messenger' ? (messenger ?? messaging) : messaging
+  // WhatsApp by QR code: one gateway instance per channel (externalId = instance name)
+  const evolutionConfig = evolutionConfigFromEnv(env)
+  const evolutionByInstance = new Map<string, EvolutionProvider>()
+  const evolutionFor = (instance: string): EvolutionProvider | undefined => {
+    if (!evolutionConfig) return undefined
+    let p = evolutionByInstance.get(instance)
+    if (!p) {
+      p = new EvolutionProvider({ ...evolutionConfig, instance })
+      evolutionByInstance.set(instance, p)
+    }
+    return p
+  }
+  const messagingFor: Providers['messagingFor'] = (channel) => {
+    if (channel.provider === 'meta_messenger') return messenger ?? messaging
+    if (channel.provider === 'evolution') {
+      const p = evolutionFor(channel.externalId)
+      if (p) return p
+      logger?.error(
+        { instance: channel.externalId },
+        'canal WhatsApp (QR Code) sem EVOLUTION_URL/EVOLUTION_API_KEY no .env; usando o provider padrão',
+      )
+    }
+    return messaging
+  }
   const providers: Providers = {
     llm,
     models,

@@ -8,8 +8,13 @@ export type InboundEvent =
       /** Resolved channel id, set only by trusted in-process callers (simulator). Wins over channelExternalId. */
       channelId?: string
       providerMessageId: string
-      from: string // wa_id (digits)
+      from: string // wa_id (digits) of the contact; `lid:<id>` when the network hides the phone
       fromName?: string
+      /**
+       * Sent by the business itself from another device (e.g. the phone linked by QR code), not by
+       * the contact: recorded as a human reply and the agent steps back in that conversation.
+       */
+      fromMe?: boolean
       timestamp: Date
       type:
         | 'text'

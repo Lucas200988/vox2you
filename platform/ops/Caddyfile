@@ -26,7 +26,8 @@
 		-Server
 	}
 	# Internal-only endpoints never leave the docker network
-	@internal path /metrics /docs /docs/*
+	# (/webhooks/evolution: called only by the WhatsApp-QR gateway container)
+	@internal path /metrics /docs /docs/* /webhooks/evolution /webhooks/evolution/*
 	respond @internal 404
 	reverse_proxy api:4000 {
 		flush_interval -1

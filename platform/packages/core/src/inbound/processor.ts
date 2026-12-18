@@ -121,6 +121,9 @@ export class InboundProcessor {
       }
     }
 
+    // Typed by the business on the phone linked by QR code: a human reply, not a lead message
+    if (event.fromMe) return this.recordPhoneReply(event, channel)
+
     // 1. Contact, conversation, lead, message — one transaction
     const saved = await db.$transaction(async (tx) => {
       const { contact, created: contactCreated } = await this.contacts.findOrCreateByIdentity(
@@ -217,7 +220,7 @@ export class InboundProcessor {
         where: { id: contact.id },
         data: {
           lastSeenAt: new Date(),
-          ...(contact.phone || channel.kind !== 'whatsapp'
+          ...(contact.phone || channel.kind !== 'whatsapp' || event.from.startsWith('lid:')
             ? {}
             : { phone: normalizePhone(event.from) }),
         },
@@ -250,11 +253,11 @@ export class InboundProcessor {
     // 2. Media → storage + transcription
     let text = event.text ?? ''
     if (event.media && (event.type === 'audio' || event.type === 'video')) {
-      text = (await this.transcribe(tenantId, saved.message.id, event)) ?? text
+      text = (await this.transcribe(tenantId, saved.message.id, event, channel)) ?? text
     } else if (event.media && event.media.caption) {
       text = event.media.caption
     } else if (event.media) {
-      await this.storeMedia(tenantId, saved.message.id, event).catch((err) =>
+      await this.storeMedia(tenantId, saved.message.id, event, channel).catch((err) =>
         logger.warn({ err }, 'media storage failed'),
       )
     }
@@ -330,14 +333,110 @@ export class InboundProcessor {
     }
   }
 
+  /**
+   * A message the business typed on the phone linked by QR code: stored as a human (outbound) reply
+   * and the agent leaves that conversation to the person who answered.
+   */
+  private async recordPhoneReply(
+    event: Extract<InboundEvent, { kind: 'message' }>,
+    channel: ResolvedChannel,
+  ): Promise<InboundResult> {
+    const { db } = this.deps
+    const tenantId = channel.tenantId
+    const unitId = channel.unitId
+    const ctx = agentContext(tenantId)
+    const saved = await db.$transaction(async (tx) => {
+      const { contact } = await this.contacts.findOrCreateByIdentity(tx, ctx, {
+        channel: channel.kind,
+        externalId: event.from,
+        source: 'whatsapp_organic',
+      })
+      const { conversation } = await this.conversations.getOrOpen(tx, ctx, {
+        unitId,
+        channelId: channel.id,
+        contactId: contact.id,
+      })
+      const { message, duplicate } = await this.conversations.appendMessage(
+        tx,
+        ctx,
+        conversation.id,
+        {
+          direction: 'outbound',
+          type: event.type,
+          authorType: 'user',
+          status: 'sent',
+          text:
+            event.text ??
+            (event.location
+              ? `[localização] ${event.location.name ?? ''} ${event.location.address ?? ''}`.trim()
+              : null),
+          providerMessageId: event.providerMessageId,
+          payload: { sentFrom: 'phone' } as Prisma.InputJsonValue,
+          createdAt: event.timestamp,
+          attachments: event.media
+            ? [
+                {
+                  kind: event.type === 'sticker' ? 'sticker' : (event.type as string),
+                  providerMediaId: event.media.providerMediaId,
+                  mimeType: event.media.mimeType,
+                  fileName: event.media.fileName,
+                  caption: event.media.caption,
+                },
+              ]
+            : undefined,
+        },
+      )
+      if (!duplicate && conversation.mode === 'ai')
+        await tx.conversation.update({
+          where: { id: conversation.id },
+          data: { mode: 'human', handoffReason: 'respondido pelo celular', handoffAt: new Date() },
+        })
+      return { contact, conversation, message, duplicate }
+    })
+    if (!saved.duplicate)
+      await this.realtime?.publish({
+        type: 'message.new',
+        tenantId,
+        unitId,
+        conversationId: saved.conversation.id,
+        leadId: saved.conversation.leadId ?? undefined,
+        payload: {
+          messageId: saved.message.id,
+          direction: 'outbound',
+          preview: saved.message.text,
+        },
+        at: new Date().toISOString(),
+      })
+    return {
+      handled: true,
+      duplicate: saved.duplicate,
+      reason: 'phone_reply',
+      tenantId,
+      unitId,
+      conversationId: saved.conversation.id,
+      contactId: saved.contact.id,
+      messageId: saved.message.id,
+      run: null,
+    }
+  }
+
   private async storeMedia(
     tenantId: string,
     messageId: string,
     event: Extract<InboundEvent, { kind: 'message' }>,
+    channel: ResolvedChannel,
   ) {
     const { providers, db } = this.deps
     if (!event.media) return null
-    const media = await providers.messaging.downloadMedia(event.media.providerMediaId)
+    // Each channel downloads from its own provider (Meta Cloud API, QR-code gateway, …)
+    const messaging = providers.messagingFor
+      ? providers.messagingFor({
+          provider: channel.provider,
+          externalId: channel.externalId,
+          config: channel.config,
+        })
+      : providers.messaging
+    const media = await messaging.downloadMedia(event.media.providerMediaId)
     const ext = (media.mimeType.split('/')[1] ?? 'bin').split(';')[0]
     const key = `media/${tenantId}/${messageId}.${ext}`
     await providers.storage.put(key, media.buffer, media.mimeType)
@@ -352,10 +451,11 @@ export class InboundProcessor {
     tenantId: string,
     messageId: string,
     event: Extract<InboundEvent, { kind: 'message' }>,
+    channel: ResolvedChannel,
   ): Promise<string | null> {
     const { providers, db, logger } = this.deps
     try {
-      const stored = await this.storeMedia(tenantId, messageId, event)
+      const stored = await this.storeMedia(tenantId, messageId, event, channel)
       if (!stored) return null
       const result = await providers.stt.transcribe({
         buffer: stored.media.buffer,

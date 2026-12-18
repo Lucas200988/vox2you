@@ -36,6 +36,11 @@ const TABS = [
 
 export default function SettingsPage() {
   const [tab, setTab] = useState('agent')
+  // Deep links from notifications, e.g. /settings?tab=integrations
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    if (t && TABS.some((x) => x.key === t)) setTab(t)
+  }, [])
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
       <h1 className="text-lg font-semibold">Configurações</h1>
