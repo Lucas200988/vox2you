@@ -1,0 +1,42 @@
+name: Reset CRM data
+
+# Clears conversations, contacts and leads on the server (backup first). Type APAGAR to run.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Digite APAGAR para apagar conversas, contatos e leads (backup é feito antes)'
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    if: ${{ inputs.confirm == 'APAGAR' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Prepare SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > /tmp/raw_key
+          sed -n '/-----BEGIN/,/-----END/p' /tmp/raw_key \
+            | awk '/-----/ {sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print; next}
+                   {gsub(/[[:space:]]/, ""); if (length($0)) print}' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null || { echo "::error::DEPLOY_SSH_KEY invalida"; exit 1; }
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Backup and clear
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/vox2you/platform && sudo bash ops/reset-crm-data.sh --yes"

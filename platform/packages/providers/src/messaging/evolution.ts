@@ -150,14 +150,23 @@ export class EvolutionGateway {
     return { state: normalizeState(res.instance?.state) }
   }
 
-  /** Unlinks the phone. The instance remains, so a new QR can be generated later. */
+  /**
+   * Unlinks the phone. The instance remains, so a new QR can be generated later. When the gateway
+   * cannot log out because the session already dropped ("500 Connection Closed"), the instance is
+   * deleted instead: that clears the stale session, and the next "Conectar" recreates it.
+   */
   async logout(instance: string): Promise<void> {
     try {
       await this.request(`/instance/logout/${enc(instance)}`, { method: 'DELETE' })
     } catch (err) {
       // Not connected / already gone: nothing to unlink
       if (isNotFound(err) || isBadRequest(err)) return
-      throw err
+      if ((statusOf(err) ?? 0) < 500) throw err
+      try {
+        await this.deleteInstance(instance)
+      } catch {
+        throw err
+      }
     }
   }
 

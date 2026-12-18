@@ -17,6 +17,16 @@ describe('evaluateHandoff', () => {
     expect(evaluateHandoff({ ...base, classification: c(), consecutiveBlockedRuns: 2 }).code).toBe('repeated_failures')
     expect(evaluateHandoff({ ...base, classification: c({ confidence: 0.2 }), confidence: 0.2 }).code).toBe('low_confidence')
   })
+  it('does not hand off the normal fear of public speaking, only an upset customer', () => {
+    expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, signals: ['shame'] }), signals: ['shame'] }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, sentiment: 'positive' }) }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, sentiment: 'negative' }) }).code).toBe('emotional')
+  })
+  it('does not hand off a short answer to the agent question for low confidence', () => {
+    const low = { ...base, classification: c({ intent: 'unknown', confidence: 0.2 }), confidence: 0.2, text: 'para as duas coisas' }
+    expect(evaluateHandoff({ ...low, answeringAgentQuestion: true }).handoff).toBe(false)
+    expect(evaluateHandoff(low).code).toBe('low_confidence')
+  })
   it('does not hand off simple b2b or normal messages', () => {
     expect(evaluateHandoff({ ...base, classification: c({ intent: 'b2b_inquiry' }) }).handoff).toBe(false)
     expect(evaluateHandoff({ ...base, classification: c({ intent: 'price_request' }) }).handoff).toBe(false)

@@ -362,6 +362,38 @@ describe('EvolutionGateway', () => {
     expect(hook.webhook.events).toContain('MESSAGES_UPSERT')
   })
 
+  it('logs out, and deletes the instance when the session already dropped (500 Connection Closed)', async () => {
+    const ok = fakeFetch([{ body: { status: 'SUCCESS' } }])
+    await new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: ok.impl }).logout(
+      'vox-1',
+    )
+    expect(ok.calls.map((c) => c.url)).toEqual(['http://evo/instance/logout/vox-1'])
+
+    const closed = fakeFetch([
+      { status: 500, body: { response: { message: 'Error: Connection Closed' } } },
+      { body: { status: 'SUCCESS' } },
+    ])
+    await new EvolutionGateway({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      fetchImpl: closed.impl,
+    }).logout('vox-1')
+    expect(closed.calls.map((c) => c.url)).toEqual([
+      'http://evo/instance/logout/vox-1',
+      'http://evo/instance/delete/vox-1',
+    ])
+
+    const down = fakeFetch([
+      { status: 500, body: { response: { message: 'Error: Connection Closed' } } },
+      { status: 500, body: { response: { message: 'boom' } } },
+    ])
+    await expect(
+      new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: down.impl }).logout(
+        'vox-1',
+      ),
+    ).rejects.toThrow(/Connection Closed/)
+  })
+
   it('returns the connected number from fetchInstances when open', async () => {
     const f = fakeFetch([
       { body: { instance: { instanceName: 'vox-1', state: 'open' } } },

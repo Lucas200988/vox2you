@@ -648,6 +648,7 @@ export class AgentOrchestrator {
       leadScore: ctx.memory.lead?.score ?? 0,
       rules: ctx.settings.handoffRules,
       signals: c.signals,
+      answeringAgentQuestion: answersAgentQuestion(ctx.memory.recent),
     })
     if (decision.handoff) {
       ctx.handoffReason = decision.reason ?? decision.code ?? 'handoff'
@@ -1652,6 +1653,24 @@ export class AgentOrchestrator {
 }
 
 /** Injected into the system prompt via mode_hints, so it applies to every prompt version, including already-seeded ones. */
+/**
+ * True when the latest customer messages answer a question the agent just asked: the last outbound
+ * message is the agent's, ends a question, and at most two short customer messages followed it.
+ */
+export function answersAgentQuestion(recent: AgentContext['memory']['recent']): boolean {
+  const lastOut = recent.findLastIndex((m) => m.direction === 'outbound')
+  if (lastOut < 0) return false
+  const out = recent[lastOut]!
+  const after = recent.slice(lastOut + 1)
+  return (
+    out.authorType === 'agent' &&
+    out.text.includes('?') &&
+    after.length > 0 &&
+    after.length <= 2 &&
+    after.every((m) => m.direction === 'inbound' && m.text.trim().split(/\s+/).length <= 12)
+  )
+}
+
 export function sdrModeRules(visitLabel: string): string {
   return [
     '## MODO SDR (obrigatório)',
