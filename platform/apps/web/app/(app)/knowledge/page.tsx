@@ -30,6 +30,7 @@ interface Doc {
   chunkCount: number
   ingestStatus: string
   ingestError: string | null
+  metadata: { embeddingModel?: string } | null
   sourceType: string
   updatedAt: string
   validTo: string | null
@@ -55,7 +56,15 @@ const STATUS_TONE: Record<string, 'green' | 'slate' | 'amber' | 'red'> = {
 export default function KnowledgePage() {
   const { unitId, can } = useSession()
   const key = unitId ? `knowledge/documents?unitId=${unitId}` : null
-  const { data } = useApi<{ items: Doc[] }>(key, { refreshInterval: 10000 })
+  const { data } = useApi<{ items: Doc[]; embeddingModel: string }>(key, {
+    refreshInterval: 10000,
+  })
+  const isStale = (d: Doc) =>
+    d.ingestStatus === 'ready' &&
+    !!data?.embeddingModel &&
+    d.metadata?.embeddingModel !== data.embeddingModel
+  const staleCount = (data?.items ?? []).filter(isStale).length
+  const [reindexing, setReindexing] = useState(false)
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState('text')
@@ -82,6 +91,39 @@ export default function KnowledgePage() {
         </div>
         {can('manager') && <Button onClick={() => setOpen(true)}>Novo documento</Button>}
       </div>
+
+      {staleCount > 0 && (
+        <div className="flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <p>
+            <b>
+              {staleCount} {staleCount === 1 ? 'documento indexado' : 'documentos indexados'} com
+              outro modelo de embeddings
+            </b>{' '}
+            (o atual é <code>{data?.embeddingModel}</code>). Até reindexar, a busca do agente traz
+            trechos errados desses documentos.
+          </p>
+          {can('manager') && (
+            <Button
+              disabled={reindexing}
+              onClick={async () => {
+                setReindexing(true)
+                try {
+                  const r = await api.post<{ queued: number }>(
+                    'knowledge/documents/reingest-stale',
+                    {},
+                  )
+                  toast.show(`${r.queued} documento(s) na fila de reindexação`)
+                  await refresh()
+                } finally {
+                  setReindexing(false)
+                }
+              }}
+            >
+              {reindexing ? 'Enviando…' : 'Reindexar todos'}
+            </Button>
+          )}
+        </div>
+      )}
 
       <Card title="Testar busca híbrida (BM25 + vetor)">
         <form
@@ -171,7 +213,16 @@ export default function KnowledgePage() {
                 </td>
                 <td>
                   {d.ingestStatus === 'ready' ? (
-                    <span className="text-xs text-emerald-700">{d.chunkCount} trechos</span>
+                    isStale(d) ? (
+                      <span
+                        className="text-xs text-amber-700"
+                        title={`Indexado com ${d.metadata?.embeddingModel ?? 'modelo desconhecido'}`}
+                      >
+                        vetores antigos
+                      </span>
+                    ) : (
+                      <span className="text-xs text-emerald-700">{d.chunkCount} trechos</span>
+                    )
                   ) : (
                     <span className="text-xs text-amber-700" title={d.ingestError ?? ''}>
                       {d.ingestStatus}

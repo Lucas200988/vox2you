@@ -432,6 +432,39 @@ describe.skipIf(!RUN)('API', () => {
     })
     expect(search2.json().hits[0].title).toBe('Endereço')
 
+    // a document indexed with another embedding model is flagged and reindexed in bulk
+    const addressId = created.json().document.id as string
+    const original = await db.knowledgeDocument.findUnique({ where: { id: addressId } })
+    await db.knowledgeDocument.update({
+      where: { id: addressId },
+      data: { metadata: { ...(original!.metadata as object), embeddingModel: 'old-model' } },
+    })
+    const listed = await app.inject({
+      method: 'GET',
+      url: `/api/v1/knowledge/documents?unitId=${unitId}`,
+      headers: h,
+    })
+    expect(listed.json().embeddingModel).toBe('hash-bow-v1')
+    const flagged = listed.json().items.find((d: { id: string }) => d.id === addressId) as {
+      metadata: { embeddingModel: string }
+    }
+    expect(flagged.metadata.embeddingModel).toBe('old-model')
+    const reindex = await app.inject({
+      method: 'POST',
+      url: '/api/v1/knowledge/documents/reingest-stale',
+      headers: h,
+    })
+    expect(reindex.statusCode, reindex.body).toBe(200)
+    expect(reindex.json().queued).toBeGreaterThanOrEqual(1)
+    const after = await db.knowledgeDocument.findUnique({ where: { id: addressId } })
+    expect((after!.metadata as { embeddingModel: string }).embeddingModel).toBe('hash-bow-v1')
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/v1/knowledge/documents/reingest-stale',
+      headers: h,
+    })
+    expect(again.json().queued).toBe(0)
+
     const prompts = await app.inject({ method: 'GET', url: '/api/v1/prompts', headers: h })
     expect(prompts.json().items.length).toBe(8)
     const draft = await app.inject({

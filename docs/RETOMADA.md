@@ -124,9 +124,11 @@ Siga o **Checklist de ativação** na aba Integrações; ele mostra o que falta 
    (embeddings da base de conhecimento e transcrição de áudio).
 3. **Agente**: confira *Modo de venda = SDR*, nome do agente, persona. Preencha o **horário de
    atendimento**: é ele que gera os horários de visita oferecidos na conversa.
-4. **Conhecimento**: revise os 4 documentos de exemplo e suba o material real da unidade
-   (metodologia, diferenciais, perguntas frequentes, políticas). Sem preços: em modo SDR o agente
-   não fala de valor mesmo que estejam lá.
+4. **Conhecimento**: se aparecer o aviso amarelo "documentos indexados com outro modelo de
+   embeddings", clique em **Reindexar todos** (os documentos de exemplo foram indexados com o
+   simulador antes da chave da OpenAI). Depois revise os 4 documentos de exemplo e suba o material
+   real da unidade (metodologia, diferenciais, perguntas frequentes, políticas). Sem preços: em
+   modo SDR o agente não fala de valor mesmo que estejam lá.
 5. **Playground** (menu lateral): converse como cliente e veja a inspeção de cada resposta.
    Peça preço e confira que o agente convida para a visita com horários.
 6. **Produtos**: só para reconhecer os programas; valores não são citados em modo SDR.

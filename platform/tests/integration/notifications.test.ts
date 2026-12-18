@@ -75,11 +75,17 @@ describe.skipIf(!RUN)('Seller notifications', () => {
     expect(input!.title).toContain('Marina')
     expect(input!.link).toBe(`/inbox?conversation=${res.conversationId}`)
 
+    const before = email.sent.length
     const first = await service.notify(input!)
-    expect(first).toEqual({ created: 1, emailed: 1 })
-    expect(email.sent.at(-1)!.to).toBe('notify-seller@test.local')
-    expect(email.sent.at(-1)!.subject).toContain('Marina')
-    expect(email.sent.at(-1)!.text).toContain(
+    const recipients = input!.userIds.length
+    expect(first).toEqual({ created: recipients, emailed: recipients })
+    const mails = email.sent.slice(before)
+    expect(mails.map((m) => m.to)).toEqual(
+      expect.arrayContaining(['notify-seller@test.local', 'admin@test.local']),
+    )
+    const sellerMail = mails.find((m) => m.to === 'notify-seller@test.local')!
+    expect(sellerMail.subject).toContain('Marina')
+    expect(sellerMail.text).toContain(
       `https://crm.example.com/inbox?conversation=${res.conversationId}`,
     )
     // same event again (retry / duplicate) → nothing new
