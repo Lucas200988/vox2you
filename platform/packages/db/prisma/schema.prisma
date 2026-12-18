@@ -261,6 +261,10 @@ model Contact {
   isAnonymized  Boolean   @default(false) @map("is_anonymized")
   lastSeenAt    DateTime? @map("last_seen_at") @db.Timestamptz
   attributes    Json      @default("{}")
+  /// Set by a CRM user: not a sales contact (CV, personal, another unit, internal…). The agent stays silent.
+  nonCommercialReason String?   @map("non_commercial_reason") // curriculo | pessoal | outra_unidade | interno | fornecedor | outro
+  nonCommercialNote   String?   @map("non_commercial_note")
+  nonCommercialAt     DateTime? @map("non_commercial_at") @db.Timestamptz
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -516,7 +520,7 @@ model Lead {
   pipelineId           String    @map("pipeline_id") @db.Uuid
   stageId              String    @map("stage_id") @db.Uuid
   ownerId              String?   @map("owner_id") @db.Uuid
-  status               String    @default("open") // open | won | lost | nurture
+  status               String    @default("open") // open | won | lost | nurture | archived (contact marked non-commercial)
   title                String?
   profileType          String?   @map("profile_type") // b2c | b2b
   interestProductId    String?   @map("interest_product_id") @db.Uuid

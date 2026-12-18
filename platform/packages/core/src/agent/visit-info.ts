@@ -1,0 +1,131 @@
+import { formatInZone } from '@vox/shared'
+
+/** What the agent knows about the place the lead is invited to. */
+export interface VisitUnit {
+  name: string
+  address: string | null
+  city: string | null
+  state: string | null
+  phone: string | null
+  timezone: string
+}
+
+export interface BusinessHoursRule {
+  /** ISO weekday as in Luxon: 1 = Monday … 7 = Sunday */
+  weekday: number
+  start: string
+  end: string
+}
+
+const WEEKDAYS = ['', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom']
+
+function fullAddress(unit: VisitUnit): string | null {
+  if (!unit.address?.trim()) return null
+  const address = unit.address.trim()
+  const city = unit.city?.trim()
+  const place =
+    city && !address.toLowerCase().includes(city.toLowerCase())
+      ? `${city}${unit.state ? `/${unit.state}` : ''}`
+      : ''
+  return place ? `${address}, ${place}` : address
+}
+
+/** A Google Maps link that opens the unit's address on any phone. */
+export function mapsLink(unit: VisitUnit): string | null {
+  const address = fullAddress(unit)
+  if (!address) return null
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`VOX2you ${unit.name}, ${address}`)}`
+}
+
+/** "seg a qui 09:00–22:00; sex 09:00–19:00; sáb 08:00–13:00" */
+export function renderBusinessHours(rules: BusinessHoursRule[]): string | null {
+  if (!rules.length) return null
+  const byHours = new Map<string, number[]>()
+  for (const r of [...rules].sort((a, b) => a.weekday - b.weekday)) {
+    const key = `${r.start}–${r.end}`
+    const days = byHours.get(key) ?? []
+    if (!days.includes(r.weekday)) days.push(r.weekday)
+    byHours.set(key, days)
+  }
+  const parts: Array<{ first: number; text: string }> = []
+  for (const [hours, days] of byHours) {
+    // group consecutive weekdays into ranges: 1,2,3,4 → "seg a qui"
+    const ranges: number[][] = []
+    for (const d of days) {
+      const last = ranges[ranges.length - 1]
+      if (last && d === last[last.length - 1]! + 1) last.push(d)
+      else ranges.push([d])
+    }
+    const label = ranges
+      .map((r) =>
+        r.length > 2
+          ? `${WEEKDAYS[r[0]!]} a ${WEEKDAYS[r[r.length - 1]!]}`
+          : r.map((d) => WEEKDAYS[d]).join(', '),
+      )
+      .join(', ')
+    parts.push({ first: days[0]!, text: `${label} ${hours}` })
+  }
+  return parts
+    .sort((a, b) => a.first - b.first)
+    .map((p) => p.text)
+    .join('; ')
+}
+
+/**
+ * The unit's practical details for the system prompt, so the agent can answer "onde fica?", "até que
+ * horas abre?" or "como funciona a visita?" from real data instead of promising to check.
+ */
+export function renderUnitInfo(
+  unit: VisitUnit,
+  opts: {
+    businessHours: BusinessHoursRule[]
+    visitInstructions: string | null
+    visitLabel: string
+  },
+): string {
+  const address = fullAddress(unit)
+  const hours = renderBusinessHours(opts.businessHours)
+  const lines = [
+    '## Dados da unidade (fonte autorizada: use quando perguntarem e para convidar)',
+    `Unidade: VOX2you ${unit.name}`,
+    address
+      ? `Endereço: ${address}`
+      : 'Endereço: não cadastrado (não invente; diga que envia na confirmação)',
+    unit.phone ? `Telefone: ${unit.phone}` : '',
+    hours ? `Horário de funcionamento: ${hours}` : '',
+    opts.visitInstructions?.trim()
+      ? `Sobre a ${opts.visitLabel}: ${opts.visitInstructions.trim()}`
+      : '',
+  ]
+  return lines.filter(Boolean).join('\n')
+}
+
+/**
+ * The confirmation appended to the reply once a visit is booked. Deterministic (no LLM), so date, time,
+ * address and directions are always complete and correct, whatever the model wrote before it.
+ */
+export function visitConfirmationText(input: {
+  unit: VisitUnit
+  start: Date
+  end: Date
+  visitLabel: string
+  visitInstructions: string | null
+}): string {
+  const { unit } = input
+  const when = formatInZone(input.start, unit.timezone, "EEEE, dd/MM 'às' HH:mm")
+  const minutes = Math.round((input.end.getTime() - input.start.getTime()) / 60_000)
+  const address = fullAddress(unit)
+  const maps = mapsLink(unit)
+  return [
+    `✅ Agendamento confirmado: ${input.visitLabel}`,
+    `📅 ${when}`,
+    `📍 VOX2you ${unit.name}${address ? ` — ${address}` : ''}`,
+    maps ? `🗺️ Como chegar: ${maps}` : '',
+    minutes > 0 ? `⏱️ Duração: cerca de ${minutes} min` : '',
+    input.visitInstructions?.trim() ? `ℹ️ ${input.visitInstructions.trim()}` : '',
+    unit.phone ? `📞 ${unit.phone}` : '',
+    'Se precisar remarcar, é só me avisar por aqui.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}

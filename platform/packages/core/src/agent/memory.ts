@@ -89,6 +89,7 @@ export async function loadMemory(
       source: conversation.contact.source,
       city: conversation.contact.city,
       company: conversation.contact.company,
+      nonCommercialReason: conversation.contact.nonCommercialReason,
     },
     lead: conversation.lead
       ? {

@@ -146,11 +146,22 @@ export class InboundProcessor {
         channelId: channel.id,
         contactId: contact.id,
       })
-      const { lead } = await new LeadService(db).getOrCreateOpen(tx, ctx, {
-        unitId,
-        contactId: contact.id,
-        source: contact.source ?? undefined,
-      })
+      // A contact marked non-commercial keeps its archived lead: no new lead (and funnel entry) per message
+      const archived = contact.nonCommercialReason
+        ? await tx.lead.findFirst({
+            where: { tenantId, contactId: contact.id },
+            orderBy: { createdAt: 'desc' },
+          })
+        : null
+      const lead =
+        archived ??
+        (
+          await new LeadService(db).getOrCreateOpen(tx, ctx, {
+            unitId,
+            contactId: contact.id,
+            source: contact.source ?? undefined,
+          })
+        ).lead
       if (conversation.leadId !== lead.id)
         await tx.conversation.update({ where: { id: conversation.id }, data: { leadId: lead.id } })
       if (event.referral && contactCreated) {

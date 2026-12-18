@@ -98,7 +98,8 @@ export class LeadService {
       ...(filters.stageId ? { stageId: filters.stageId } : {}),
       ...(filters.stageKey ? { stage: { key: filters.stageKey } } : {}),
       ...(filters.ownerId ? { ownerId: filters.ownerId } : {}),
-      ...(filters.status ? { status: filters.status } : {}),
+      // archived leads (contact marked non-commercial) only show when asked for explicitly
+      status: filters.status ?? { not: 'archived' },
       ...(filters.minScore !== undefined ? { score: { gte: filters.minScore } } : {}),
       ...(filters.productId ? { OR: [{ interestProductId: filters.productId }, { recommendedProductId: filters.productId }] } : {}),
       ...(filters.tagId ? { tags: { some: { tagId: filters.tagId } } } : {}),

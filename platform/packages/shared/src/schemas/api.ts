@@ -28,6 +28,14 @@ export const ConversationModeSchema = z.object({
   reason: z.string().optional(),
 })
 
+/** Takes the conversation's contact out of (reason) or back into (null) the sales flow. */
+export const ConversationNonCommercialSchema = z.object({
+  reason: z
+    .enum(['curriculo', 'pessoal', 'outra_unidade', 'interno', 'fornecedor', 'outro'])
+    .nullable(),
+  note: z.string().max(300).optional(),
+})
+
 export const SimulateInboundSchema = z.object({
   unitId: z.string().uuid().optional(),
   channelId: z.string().uuid().optional(),
@@ -194,6 +202,8 @@ export const AgentSettingsInputSchema = z.object({
   salesMode: z.enum(SALES_MODES).optional(),
   /** How the agent names the in-person step, e.g. "visita presencial na unidade" */
   visitLabel: z.string().min(3).max(120).optional(),
+  /** Sent with every booking confirmation: where to go, what to bring, parking, how long it takes */
+  visitInstructions: z.string().max(500).nullable().optional(),
   persona: z.string().nullable().optional(),
   tone: z.string().nullable().optional(),
   models: z.record(z.string(), z.string()).optional(),

@@ -26,6 +26,7 @@ export interface ConversationListItem {
     phone: string | null
     profileType: string | null
     source: string | null
+    nonCommercialReason?: string | null
   }
   lead: {
     id: string
@@ -84,6 +85,8 @@ export interface ConversationDetail extends Omit<ConversationListItem, 'contact'
     profileType: string | null
     source: string | null
     company: { name: string } | null
+    nonCommercialReason?: string | null
+    nonCommercialNote?: string | null
     consents: Array<{ purpose: string; status: string }>
   }
   lead: {

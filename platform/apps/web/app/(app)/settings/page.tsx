@@ -63,6 +63,7 @@ interface AgentSettings {
   agentName: string
   salesMode: 'sdr' | 'closer'
   visitLabel: string
+  visitInstructions: string | null
   persona: string | null
   tone: string | null
   models: Record<string, string>
@@ -130,6 +131,19 @@ function AgentTab() {
               onChange={(e) => setS({ ...s, visitLabel: e.target.value })}
             />
           </Field>
+          <div className="md:col-span-2">
+            <Field
+              label="Orientações da visita"
+              hint="Vão em toda confirmação de agendamento, junto com data, endereço, mapa e duração. Ex.: Procure a recepção no 2º andar; estacionamento na rua; a conversa inclui um diagnóstico da sua comunicação."
+            >
+              <Textarea
+                rows={2}
+                maxLength={500}
+                value={s.visitInstructions ?? ''}
+                onChange={(e) => setS({ ...s, visitInstructions: e.target.value })}
+              />
+            </Field>
+          </div>
           <Field label="Confiança mínima para responder" hint="Abaixo disso, transfere para humano">
             <Input
               type="number"
@@ -270,6 +284,7 @@ function AgentTab() {
               agentName: s.agentName,
               salesMode: s.salesMode,
               visitLabel: s.visitLabel,
+              visitInstructions: s.visitInstructions?.trim() || null,
               persona: s.persona,
               tone: s.tone,
               models: s.models,

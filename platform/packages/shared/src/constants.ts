@@ -37,6 +37,17 @@ export const DEFAULT_PIPELINE_STAGES: Array<{
   { key: 'nurture', name: 'Nutrição', kind: 'nurture', probability: 5, color: '#14b8a6' },
 ]
 
+/** Why a CRM user took a contact out of the sales flow (the agent stays silent with it). */
+export const NON_COMMERCIAL_REASONS = [
+  { key: 'curriculo', name: 'Currículo / vaga' },
+  { key: 'pessoal', name: 'Assunto pessoal' },
+  { key: 'outra_unidade', name: 'Outra unidade VOX2you' },
+  { key: 'interno', name: 'Assunto interno' },
+  { key: 'fornecedor', name: 'Fornecedor / parceiro' },
+  { key: 'outro', name: 'Outro' },
+] as const
+export type NonCommercialReason = (typeof NON_COMMERCIAL_REASONS)[number]['key']
+
 export const DEFAULT_LOST_REASONS: Array<{ key: string; name: string; children?: Array<{ key: string; name: string }> }> = [
   { key: 'price', name: 'Preço', children: [{ key: 'price_high', name: 'Achou caro' }, { key: 'price_budget', name: 'Sem orçamento' }] },
   { key: 'time', name: 'Tempo/Agenda', children: [{ key: 'time_schedule', name: 'Horário incompatível' }, { key: 'time_busy', name: 'Sem tempo agora' }] },
