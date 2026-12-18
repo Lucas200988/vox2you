@@ -7,6 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 [[ -f .env ]] || { echo ".env not found — cp .env.example .env and fill the 'Produção' section" >&2; exit 1; }
+# WhatsApp by QR code: internal secrets between api/worker and the Evolution gateway (created once)
+for var in EVOLUTION_API_KEY EVOLUTION_WEBHOOK_TOKEN; do
+  if ! grep -qE "^${var}=.+" .env; then
+    sed -i "/^${var}=/d" .env
+    echo "${var}=$(openssl rand -hex 32)" >> .env
+    echo "▶ generated ${var} in .env"
+  fi
+done
 set -a; . ./.env; set +a
 : "${DOMAIN_API:?DOMAIN_API missing in .env}" "${DOMAIN_APP:?DOMAIN_APP missing in .env}" "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
 case "${JWT_SECRET:-}" in ""|change-me*) echo "JWT_SECRET must be set (openssl rand -base64 48)" >&2; exit 1;; esac
@@ -24,6 +32,12 @@ fi
 echo "▶ pulling base images and building app images"
 "${COMPOSE[@]}" pull --ignore-buildable
 "${COMPOSE[@]}" build --pull api worker web backup
+
+echo "▶ ensuring the WhatsApp-QR gateway database exists"
+"${COMPOSE[@]}" up -d --wait postgres
+if ! "${COMPOSE[@]}" exec -T postgres psql -U vox -d vox -tAc "SELECT 1 FROM pg_database WHERE datname='evolution'" | grep -q 1; then
+  "${COMPOSE[@]}" exec -T postgres createdb -U vox evolution
+fi
 
 echo "▶ starting (api runs prisma migrate deploy on boot)"
 "${COMPOSE[@]}" up -d --remove-orphans

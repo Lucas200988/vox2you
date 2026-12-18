@@ -7,6 +7,7 @@ import { api, useApi } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, Card, Field, Input, Textarea, useToast } from '@/components/ui/primitives'
+import { WhatsAppQrCard } from './whatsapp-qr-card'
 
 interface FieldDef {
   key: string
@@ -130,6 +131,8 @@ export function IntegrationsTab({ onGoTo }: { onGoTo?: (tab: string) => void }) 
           </ul>
         </Card>
       )}
+
+      <WhatsAppQrCard unitId={unitId} toast={toast} onChanged={refresh} />
 
       <Card title="Providers em uso para esta conta">
         <div className="grid gap-2 md:grid-cols-3">

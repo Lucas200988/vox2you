@@ -36,6 +36,7 @@ describe.skipIf(!RUN)('API', () => {
       APP_ENCRYPTION_KEY: 'test-key-0123456789abcdef',
       INBOUND_INLINE: '1',
       WHATSAPP_VERIFY_TOKEN: 'verify-me',
+      EVOLUTION_WEBHOOK_TOKEN: 'evo-token',
     })
     db = createDb({ log: ['error'] })
     const seed = await seedVox2you(db, {
@@ -300,6 +301,90 @@ describe.skipIf(!RUN)('API', () => {
     expect(items[1]?.agentRun?.decision).toBe('reply')
   })
 
+  it('tracks a QR-code WhatsApp channel and records replies typed on the phone', async () => {
+    const unit = await db.unit.findUniqueOrThrow({ where: { id: unitId } })
+    const instance = `vox-test-${Date.now()}`
+    const channel = await db.channel.create({
+      data: {
+        tenantId: unit.tenantId,
+        unitId,
+        kind: 'whatsapp',
+        provider: 'evolution',
+        externalId: instance,
+        name: 'WhatsApp (QR Code)',
+        status: 'pending',
+      },
+    })
+    const hook = (payload: unknown, tokenHeader = 'evo-token') =>
+      app.inject({
+        method: 'POST',
+        url: '/webhooks/evolution',
+        payload: payload as object,
+        headers: { 'x-vox-webhook-token': tokenHeader },
+      })
+
+    expect(
+      (await hook({ event: 'connection.update', instance, data: { state: 'open' } }, 'nope'))
+        .statusCode,
+    ).toBe(401)
+
+    const open = await hook({
+      event: 'connection.update',
+      instance,
+      data: {
+        instance,
+        state: 'open',
+        wuid: '5565911112222@s.whatsapp.net',
+        profileName: 'Unidade',
+      },
+    })
+    expect(open.statusCode, open.body).toBe(200)
+    let row = await db.channel.findUniqueOrThrow({ where: { id: channel.id } })
+    expect(row.status).toBe('active')
+    expect((row.config as { phone?: string }).phone).toBe('5565911112222')
+
+    // A reply typed on the unit's phone: stored as outbound and the agent stops in that conversation
+    const customer = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
+    const reply = await hook({
+      event: 'messages.upsert',
+      instance,
+      data: {
+        key: { id: `PHONE${Date.now()}`, remoteJid: `${customer}@s.whatsapp.net`, fromMe: true },
+        pushName: 'Unidade',
+        message: { conversation: 'Oi! Aqui é a consultora, posso ajudar?' },
+        messageType: 'conversation',
+        messageTimestamp: Math.floor(Date.now() / 1000),
+        source: 'android',
+      },
+    })
+    expect(reply.statusCode, reply.body).toBe(200)
+    let conv: { mode: string; messages: Array<{ direction: string; authorType: string }> } | null =
+      null
+    for (let i = 0; i < 40 && !conv?.messages.length; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+      conv = await db.conversation.findFirst({
+        where: { channelId: channel.id, contact: { phone: { contains: customer.slice(-8) } } },
+        include: { messages: true },
+      })
+    }
+    expect(conv?.messages.map((m) => [m.direction, m.authorType])).toEqual([['outbound', 'user']])
+    expect(conv?.mode).toBe('human')
+
+    const close = await hook({
+      event: 'connection.update',
+      instance,
+      data: { instance, state: 'close', statusReason: 401 },
+    })
+    expect(close.statusCode, close.body).toBe(200)
+    row = await db.channel.findUniqueOrThrow({ where: { id: channel.id } })
+    expect(row.status).toBe('disconnected')
+    expect(
+      await db.domainEvent.count({
+        where: { type: 'channel.disconnected', aggregateId: channel.id },
+      }),
+    ).toBe(1)
+  })
+
   it('supports human takeover, sending inside the window, and blocks free text outside it', async () => {
     const sim = await app.inject({
       method: 'POST',
@@ -431,6 +516,39 @@ describe.skipIf(!RUN)('API', () => {
       payload: { unitId, query: 'onde fica a unidade estacionamento' },
     })
     expect(search2.json().hits[0].title).toBe('Endereço')
+
+    // a document indexed with another embedding model is flagged and reindexed in bulk
+    const addressId = created.json().document.id as string
+    const original = await db.knowledgeDocument.findUnique({ where: { id: addressId } })
+    await db.knowledgeDocument.update({
+      where: { id: addressId },
+      data: { metadata: { ...(original!.metadata as object), embeddingModel: 'old-model' } },
+    })
+    const listed = await app.inject({
+      method: 'GET',
+      url: `/api/v1/knowledge/documents?unitId=${unitId}`,
+      headers: h,
+    })
+    expect(listed.json().embeddingModel).toBe('hash-bow-v1')
+    const flagged = listed.json().items.find((d: { id: string }) => d.id === addressId) as {
+      metadata: { embeddingModel: string }
+    }
+    expect(flagged.metadata.embeddingModel).toBe('old-model')
+    const reindex = await app.inject({
+      method: 'POST',
+      url: '/api/v1/knowledge/documents/reingest-stale',
+      headers: h,
+    })
+    expect(reindex.statusCode, reindex.body).toBe(200)
+    expect(reindex.json().queued).toBeGreaterThanOrEqual(1)
+    const after = await db.knowledgeDocument.findUnique({ where: { id: addressId } })
+    expect((after!.metadata as { embeddingModel: string }).embeddingModel).toBe('hash-bow-v1')
+    const again = await app.inject({
+      method: 'POST',
+      url: '/api/v1/knowledge/documents/reingest-stale',
+      headers: h,
+    })
+    expect(again.json().queued).toBe(0)
 
     const prompts = await app.inject({ method: 'GET', url: '/api/v1/prompts', headers: h })
     expect(prompts.json().items.length).toBe(8)

@@ -69,15 +69,23 @@ describe.skipIf(!RUN)('Seller notifications', () => {
       aggregateId: event!.aggregateId,
       payload,
     })
-    expect(input).toMatchObject({ kind: 'handoff', userIds: [sellerId] })
+    expect(input).toMatchObject({ kind: 'handoff' })
+    expect(input!.userIds).toContain(sellerId)
+    expect(input!.userIds).toContain(env.seed.adminUserId)
     expect(input!.title).toContain('Marina')
     expect(input!.link).toBe(`/inbox?conversation=${res.conversationId}`)
 
+    const before = email.sent.length
     const first = await service.notify(input!)
-    expect(first).toEqual({ created: 1, emailed: 1 })
-    expect(email.sent.at(-1)!.to).toBe('notify-seller@test.local')
-    expect(email.sent.at(-1)!.subject).toContain('Marina')
-    expect(email.sent.at(-1)!.text).toContain(
+    const recipients = input!.userIds.length
+    expect(first).toEqual({ created: recipients, emailed: recipients })
+    const mails = email.sent.slice(before)
+    expect(mails.map((m) => m.to)).toEqual(
+      expect.arrayContaining(['notify-seller@test.local', 'admin@test.local']),
+    )
+    const sellerMail = mails.find((m) => m.to === 'notify-seller@test.local')!
+    expect(sellerMail.subject).toContain('Marina')
+    expect(sellerMail.text).toContain(
       `https://crm.example.com/inbox?conversation=${res.conversationId}`,
     )
     // same event again (retry / duplicate) → nothing new
@@ -99,7 +107,9 @@ describe.skipIf(!RUN)('Seller notifications', () => {
       aggregateId: res.leadId!,
       payload: { stage: 'discovery', hoursInStage: 30, limit: 24 },
     })
-    expect(sla).toMatchObject({ kind: 'sla', userIds: [sellerId], link: `/leads/${res.leadId}` })
+    expect(sla).toMatchObject({ kind: 'sla', link: `/leads/${res.leadId}` })
+    expect(sla!.userIds).toContain(sellerId)
+    expect(sla!.userIds).toContain(env.seed.adminUserId)
     expect(sla!.title).toContain('Paulo')
 
     const before = email.sent.length

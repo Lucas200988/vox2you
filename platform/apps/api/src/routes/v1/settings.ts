@@ -533,15 +533,21 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const tenantId = req.auth!.tenantId
       const unit = await db.unit.findFirst({ where: { id: unitId, tenantId } })
       if (!unit) throw new NotFoundError('Unit', unitId)
-      const [resolved, integrations, agent, docs, products, templates, users] = await Promise.all([
-        app.ctx.resolver.resolve(tenantId),
-        app.ctx.integrations.list(tenantId, unitId),
-        db.agentSettings.findUnique({ where: { unitId } }),
-        db.knowledgeDocument.count({ where: { tenantId, ingestStatus: 'ready' } }),
-        db.product.count({ where: { tenantId } }),
-        db.messageTemplate.count({ where: { tenantId } }),
-        db.user.count({ where: { tenantId, status: 'active' } }),
-      ])
+      const [resolved, integrations, agent, docs, products, templates, users, qrChannel] =
+        await Promise.all([
+          app.ctx.resolver.resolve(tenantId),
+          app.ctx.integrations.list(tenantId, unitId),
+          db.agentSettings.findUnique({ where: { unitId } }),
+          db.knowledgeDocument.count({ where: { tenantId, ingestStatus: 'ready' } }),
+          db.product.count({ where: { tenantId } }),
+          db.messageTemplate.count({ where: { tenantId } }),
+          db.user.count({ where: { tenantId, status: 'active' } }),
+          db.channel.findFirst({
+            where: { tenantId, unitId, kind: 'whatsapp', provider: 'evolution' },
+            select: { status: true, config: true },
+          }),
+        ])
+      const qrPhone = (qrChannel?.config as { phone?: string } | null)?.phone
       const rt = resolved.status
       const has = (kind: string) =>
         integrations.find((i) => i.kind === kind && (i.unitId === null || i.unitId === unitId))
@@ -561,12 +567,18 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         },
         {
           key: 'whatsapp',
-          label: 'WhatsApp Business (Meta) conectado',
+          label: 'WhatsApp conectado (API oficial da Meta ou QR Code)',
           required: true,
-          ok: connected('whatsapp_meta') || rt.messaging === 'meta',
-          detail: has('whatsapp_meta')
-            ? `status: ${has('whatsapp_meta')!.status}`
-            : `provider atual: ${rt.messaging}`,
+          ok:
+            connected('whatsapp_meta') || rt.messaging === 'meta' || qrChannel?.status === 'active',
+          detail:
+            qrChannel?.status === 'active'
+              ? `QR Code: conectado${qrPhone ? ` (+${qrPhone})` : ''}`
+              : has('whatsapp_meta')
+                ? `status: ${has('whatsapp_meta')!.status}`
+                : qrChannel
+                  ? `QR Code: ${qrChannel.status === 'pending' ? 'aguardando leitura' : 'desconectado'}`
+                  : `provider atual: ${rt.messaging}`,
           tab: 'integrations',
         },
         {

@@ -19,6 +19,8 @@ import errorsPlugin from './plugins/errors.js'
 import metricsPlugin from './plugins/metrics.js'
 import { healthRoutes } from './routes/health.js'
 import { whatsappWebhookRoutes } from './routes/webhooks/whatsapp.js'
+import { evolutionWebhookRoutes } from './routes/webhooks/evolution.js'
+import { whatsappQrRoutes } from './routes/v1/whatsapp-qr.js'
 import { authRoutes } from './routes/v1/auth.js'
 import { conversationRoutes } from './routes/v1/conversations.js'
 import { contactRoutes } from './routes/v1/contacts.js'
@@ -103,6 +105,7 @@ export async function buildApp(ctx: AppContext) {
 
   await app.register(healthRoutes)
   await app.register(whatsappWebhookRoutes, { prefix: '/webhooks' })
+  await app.register(evolutionWebhookRoutes, { prefix: '/webhooks' })
   await app.register(
     async (v1) => {
       await v1.register(authRoutes, { prefix: '/auth' })
@@ -121,6 +124,7 @@ export async function buildApp(ctx: AppContext) {
       await v1.register(notificationRoutes, { prefix: '/notifications' })
       await v1.register(campaignRoutes, { prefix: '/campaigns' })
       await v1.register(datasetRoutes, { prefix: '/datasets' })
+      await v1.register(whatsappQrRoutes)
     },
     { prefix: '/api/v1' },
   )

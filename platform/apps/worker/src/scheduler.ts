@@ -1,4 +1,6 @@
+import { EvolutionGateway, evolutionConfigFromEnv } from '@vox/providers'
 import {
+  applyChannelConnection,
   CampaignService,
   claimUnpublishedEvents,
   FollowUpService,
@@ -142,6 +144,35 @@ export function startSchedulers(ctx: WorkerContext): () => void {
       })
     }
   })
+
+  // WhatsApp by QR code: the gateway's connection webhook can be missed (restart, network), so
+  // confirm every 5 min that linked numbers are still linked. A drop marks the channel
+  // disconnected and notifies the unit's managers (channel.disconnected).
+  const evolutionCfg = evolutionConfigFromEnv(process.env)
+  if (evolutionCfg) {
+    const gateway = new EvolutionGateway(evolutionCfg)
+    every(5 * 60 * 1000, 'whatsapp-qr-health', async () => {
+      const channels = await ctx.db.channel.findMany({
+        where: { provider: 'evolution', status: { in: ['active', 'disconnected'] } },
+        select: { id: true, externalId: true, status: true },
+      })
+      for (const ch of channels) {
+        try {
+          const info = await gateway.info(ch.externalId)
+          // A drop is only "close"/"missing"; "connecting" is Baileys reconnecting on its own
+          if (info.state === 'connecting') continue
+          const res = await applyChannelConnection(ctx.db, ch.id, info)
+          if (res?.changed)
+            ctx.logger.warn(
+              { channelId: ch.id, instance: ch.externalId, from: ch.status, to: res.status },
+              'whatsapp qr connection changed',
+            )
+        } catch (err) {
+          ctx.logger.error({ err, instance: ch.externalId }, 'whatsapp qr health check failed')
+        }
+      }
+    })
+  }
 
   // Idempotency key cleanup (daily, keep 7 days)
   every(24 * 60 * 60 * 1000, 'cleanup-idempotency', async () => {

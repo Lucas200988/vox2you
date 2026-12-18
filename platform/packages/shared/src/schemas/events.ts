@@ -39,6 +39,7 @@ export const DOMAIN_EVENT_TYPES = [
   'agent.validation_blocked',
   'knowledge.published',
   'prompt.published',
+  'channel.disconnected',
 ] as const
 export type DomainEventType = (typeof DOMAIN_EVENT_TYPES)[number]
 

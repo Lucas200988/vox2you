@@ -15,6 +15,7 @@ import {
 } from '@vox/core'
 import {
   createProvidersFromEnv,
+  EvolutionGateway,
   RedisRealtimePublisher,
   tenantAwareProviders,
   TenantProviderResolver,
@@ -46,6 +47,8 @@ export interface AppContext {
   realtime: RealtimePublisher
   redis: Redis
   inbound: InboundProcessor
+  /** WhatsApp-by-QR-code gateway (instance management); null when EVOLUTION_URL/API_KEY are unset */
+  evolution: EvolutionGateway | null
   close(): Promise<void>
 }
 
@@ -70,7 +73,9 @@ export function createQueues(redisUrl: string): Queues {
 
 export async function createAppContext(
   config: ApiConfig,
-  overrides: Partial<Pick<AppContext, 'db' | 'providers' | 'realtime' | 'queues'>> = {},
+  overrides: Partial<
+    Pick<AppContext, 'db' | 'providers' | 'realtime' | 'queues' | 'evolution'>
+  > = {},
 ): Promise<AppContext> {
   const logger = createLogger('api', config.LOG_LEVEL)
   const db = overrides.db ?? createDb({ url: config.DATABASE_URL })
@@ -107,6 +112,12 @@ export async function createAppContext(
   const realtime = overrides.realtime ?? new RedisRealtimePublisher(config.REDIS_URL)
   const queues = overrides.queues ?? createQueues(config.REDIS_URL)
   const inbound = new InboundProcessor(deps, realtime)
+  const evolution =
+    overrides.evolution !== undefined
+      ? overrides.evolution
+      : config.EVOLUTION_URL && config.EVOLUTION_API_KEY
+        ? new EvolutionGateway({ baseUrl: config.EVOLUTION_URL, apiKey: config.EVOLUTION_API_KEY })
+        : null
   return {
     config,
     db,
@@ -121,6 +132,7 @@ export async function createAppContext(
     realtime,
     redis,
     inbound,
+    evolution,
     async close() {
       await Promise.allSettled([
         ...Object.values(queues).map((q) => q.close()),

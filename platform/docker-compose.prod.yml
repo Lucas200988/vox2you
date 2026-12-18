@@ -10,6 +10,8 @@ x-app-env: &app-env
   WEB_ORIGIN: https://${DOMAIN_APP:?set DOMAIN_APP in .env}
   PUBLIC_API_URL: https://${DOMAIN_API:?set DOMAIN_API in .env}
   STORAGE_LOCAL_DIR: /app/storage
+  # WhatsApp by QR code (Evolution API gateway below); keys come from .env (ops/deploy.sh creates them)
+  EVOLUTION_URL: http://evolution:8080
 
 services:
   caddy:
@@ -107,6 +109,50 @@ services:
     depends_on:
       - api
 
+  # WhatsApp linked by QR code: one session per unit ("vox-<unitId>"). Internal only (no ports, Caddy
+  # blocks /webhooks/evolution); its messages go to the api at /webhooks/evolution. Sessions live in
+  # the "evolution" database + volume: if lost, the unit just reads a new QR code.
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    mem_limit: 640m
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?run ops/deploy.sh to create EVOLUTION_API_KEY in .env}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://vox:${POSTGRES_PASSWORD}@postgres:5432/evolution?schema=evolution_api
+      DATABASE_CONNECTION_CLIENT_NAME: vox
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      # kept so the CRM can download media (audio, photos) of received messages
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      DATABASE_SAVE_IS_ON_WHATSAPP: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_ENABLED: "false"
+      RABBITMQ_ENABLED: "false"
+      TELEMETRY_ENABLED: "false"
+      CONFIG_SESSION_PHONE_CLIENT: VOX2you CRM
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      QRCODE_LIMIT: "30"
+      QRCODE_COLOR: "#000000"
+      DEL_INSTANCE: "false"
+      LANGUAGE: pt-BR
+      LOG_LEVEL: ERROR,WARN,INFO
+      LOG_BAILEYS: error
+    volumes:
+      - evolution_instances:/evolution/instances
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backup:
     build: ./ops/backup
     restart: unless-stopped
@@ -166,5 +212,6 @@ volumes:
   backups:
   caddy_data:
   caddy_config:
+  evolution_instances:
   prometheus_data:
   grafana_data:

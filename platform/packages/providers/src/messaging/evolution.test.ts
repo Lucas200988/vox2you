@@ -1,0 +1,386 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EVOLUTION_WEBHOOK_HEADER,
+  EvolutionGateway,
+  EvolutionProvider,
+  parseEvolutionConnection,
+  parseEvolutionMessages,
+} from './evolution.js'
+
+// Payload shapes follow Evolution API v2.3.8 (whatsapp.baileys.service.ts prepareMessage + webhook.controller emit).
+const upsert = (data: Record<string, unknown>) => ({
+  event: 'messages.upsert',
+  instance: 'vox-unit-1',
+  data,
+  destination: 'http://api:4000/webhooks/evolution',
+  date_time: '2026-12-18T15:00:00.000Z',
+  sender: '5565911112222@s.whatsapp.net',
+  server_url: 'http://evolution:8080',
+  apikey: 'x',
+})
+
+const textMsg = (over: Record<string, unknown> = {}) =>
+  upsert({
+    key: { remoteJid: '5565999998888@s.whatsapp.net', fromMe: false, id: '3A0001' },
+    pushName: 'Ana',
+    status: 'DELIVERY_ACK',
+    message: { conversation: 'Oi, quero saber do curso' },
+    messageType: 'conversation',
+    messageTimestamp: 1797606000,
+    instanceId: 'i-1',
+    source: 'android',
+    ...over,
+  })
+
+interface Call {
+  url: string
+  init: RequestInit
+}
+
+function fakeFetch(responses: Array<{ status?: number; body: unknown }>) {
+  const calls: Call[] = []
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    const r = responses.shift() ?? { body: {} }
+    return new Response(JSON.stringify(r.body), { status: r.status ?? 200 })
+  }) as unknown as typeof fetch
+  return { calls, impl }
+}
+
+describe('parseEvolutionMessages', () => {
+  it('parses an inbound text with name, timestamp and instance as channel id', () => {
+    const [ev] = parseEvolutionMessages(textMsg())
+    expect(ev).toMatchObject({
+      kind: 'message',
+      channelKind: 'whatsapp',
+      channelExternalId: 'vox-unit-1',
+      providerMessageId: '3A0001',
+      from: '5565999998888',
+      fromName: 'Ana',
+      type: 'text',
+      text: 'Oi, quero saber do curso',
+    })
+    expect(ev?.kind === 'message' && ev.timestamp.getTime()).toBe(1797606000 * 1000)
+    expect(ev?.kind === 'message' && ev.fromMe).toBeUndefined()
+  })
+
+  it('parses audio and image (with caption) as media downloadable by message id', () => {
+    const [audio] = parseEvolutionMessages(
+      textMsg({
+        message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 7, ptt: true } },
+        messageType: 'audioMessage',
+      }),
+    )
+    expect(audio).toMatchObject({
+      type: 'audio',
+      media: { providerMediaId: '3A0001', mimeType: 'audio/ogg; codecs=opus' },
+    })
+    const [image] = parseEvolutionMessages(
+      textMsg({
+        message: { imageMessage: { mimetype: 'image/jpeg', caption: 'meu certificado' } },
+        messageType: 'imageMessage',
+      }),
+    )
+    expect(image).toMatchObject({
+      type: 'image',
+      text: 'meu certificado',
+      media: { caption: 'meu certificado', mimeType: 'image/jpeg' },
+    })
+  })
+
+  it('reads quoted replies, ads (click-to-WhatsApp) and documents inside wrappers', () => {
+    const [ev] = parseEvolutionMessages(
+      textMsg({
+        contextInfo: {
+          stanzaId: '3EB0PREV',
+          externalAdReply: {
+            title: 'Oratória',
+            sourceId: 'ad-9',
+            sourceUrl: 'https://fb.me/x',
+            ctwaClid: 'clid-1',
+          },
+        },
+      }),
+    )
+    expect(ev).toMatchObject({
+      replyToProviderMessageId: '3EB0PREV',
+      referral: { adId: 'ad-9', ctwaClid: 'clid-1', headline: 'Oratória' },
+    })
+    const [doc] = parseEvolutionMessages(
+      textMsg({
+        message: {
+          ephemeralMessage: {
+            message: { documentMessage: { mimetype: 'application/pdf', fileName: 'rg.pdf' } },
+          },
+        },
+        messageType: 'ephemeralMessage',
+      }),
+    )
+    expect(doc).toMatchObject({ type: 'document', media: { fileName: 'rg.pdf' } })
+  })
+
+  it('uses the real phone for LID contacts and keeps the LID when the phone is hidden', () => {
+    const [withAlt] = parseEvolutionMessages(
+      textMsg({
+        key: {
+          remoteJid: '1234567890123@lid',
+          remoteJidAlt: '5565988887777@s.whatsapp.net',
+          fromMe: false,
+          id: 'L1',
+        },
+      }),
+    )
+    expect(withAlt?.kind === 'message' && withAlt.from).toBe('5565988887777')
+    const [hidden] = parseEvolutionMessages(
+      textMsg({ key: { remoteJid: '1234567890123@lid', fromMe: false, id: 'L2' } }),
+    )
+    expect(hidden?.kind === 'message' && hidden.from).toBe('lid:1234567890123')
+  })
+
+  it('marks replies typed on the phone as fromMe and drops echoes of the API sends', () => {
+    const [phone] = parseEvolutionMessages(
+      textMsg({
+        key: { remoteJid: '5565999998888@s.whatsapp.net', fromMe: true, id: '3A0002' },
+        source: 'ios',
+      }),
+    )
+    expect(phone).toMatchObject({ fromMe: true, from: '5565999998888' })
+    expect(phone?.kind === 'message' && phone.fromName).toBeUndefined()
+    const echo = parseEvolutionMessages(
+      textMsg({
+        key: { remoteJid: '5565999998888@s.whatsapp.net', fromMe: true, id: '3EB0AA' },
+        source: 'web',
+      }),
+    )
+    expect(echo).toEqual([])
+  })
+
+  it('ignores groups, status broadcasts, newsletters and protocol messages', () => {
+    for (const remoteJid of ['120363000000@g.us', 'status@broadcast', '1203630@newsletter'])
+      expect(
+        parseEvolutionMessages(textMsg({ key: { remoteJid, fromMe: false, id: 'G' } })),
+      ).toEqual([])
+    expect(
+      parseEvolutionMessages(
+        textMsg({ message: { protocolMessage: { type: 0 } }, messageType: 'protocolMessage' }),
+      ),
+    ).toEqual([])
+  })
+
+  it('maps delivery receipts of our own messages to statuses', () => {
+    const update = (status: string, fromMe = true) => ({
+      event: 'messages.update',
+      instance: 'vox-unit-1',
+      data: {
+        keyId: '3EB0AA',
+        remoteJid: '5565999998888@s.whatsapp.net',
+        fromMe,
+        status,
+        instanceId: 'i-1',
+      },
+    })
+    expect(parseEvolutionMessages(update('DELIVERY_ACK'))[0]).toMatchObject({
+      kind: 'status',
+      providerMessageId: '3EB0AA',
+      status: 'delivered',
+    })
+    expect(parseEvolutionMessages(update('READ'))[0]).toMatchObject({ status: 'read' })
+    expect(parseEvolutionMessages(update('READ', false))).toEqual([])
+  })
+})
+
+describe('parseEvolutionConnection', () => {
+  it('reads open (with the connected number) and close', () => {
+    expect(
+      parseEvolutionConnection({
+        event: 'connection.update',
+        instance: 'vox-unit-1',
+        data: {
+          instance: 'vox-unit-1',
+          wuid: '5565911112222:3@s.whatsapp.net',
+          profileName: 'VOX2you',
+          state: 'open',
+          statusReason: 200,
+        },
+      }),
+    ).toEqual({
+      instance: 'vox-unit-1',
+      state: 'open',
+      phone: '5565911112222',
+      profileName: 'VOX2you',
+      reasonCode: 200,
+    })
+    expect(
+      parseEvolutionConnection({
+        event: 'connection.update',
+        instance: 'vox-unit-1',
+        data: { instance: 'vox-unit-1', state: 'close', statusReason: 401 },
+      }),
+    ).toMatchObject({ state: 'close', reasonCode: 401 })
+    expect(parseEvolutionConnection(textMsg())).toBeNull()
+  })
+})
+
+describe('EvolutionProvider', () => {
+  it('validates the shared webhook token', () => {
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      webhookToken: 'secret-token',
+    })
+    expect(p.validateSignature('{}', 'secret-token')).toBe(true)
+    expect(p.validateSignature('{}', 'wrong')).toBe(false)
+    expect(p.validateSignature('{}', undefined)).toBe(false)
+    const noToken = new EvolutionProvider({ baseUrl: 'http://evo', apiKey: 'k', instance: 'vox-1' })
+    expect(noToken.validateSignature('{}', 'anything')).toBe(false)
+  })
+
+  it('sends text to the instance with typing delay and returns the message id', async () => {
+    const f = fakeFetch([{ status: 201, body: { key: { id: '3EB0SENT', fromMe: true } } }])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo:8080/',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+      minSendIntervalMs: 0,
+    })
+    const res = await p.sendText({ to: '+5565999998888', text: 'Olá!' })
+    expect(res.providerMessageId).toBe('3EB0SENT')
+    expect(f.calls[0]!.url).toBe('http://evo:8080/message/sendText/vox-1')
+    expect((f.calls[0]!.init.headers as Record<string, string>)['apikey']).toBe('k')
+    const body = JSON.parse(String(f.calls[0]!.init.body)) as {
+      number: string
+      text: string
+      delay: number
+    }
+    expect(body).toMatchObject({ number: '5565999998888', text: 'Olá!' })
+    expect(body.delay).toBeGreaterThan(0)
+  })
+
+  it('sends to LID contacts by JID and renders buttons as numbered text', async () => {
+    const f = fakeFetch([{ body: { key: { id: 'A' } } }])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+      minSendIntervalMs: 0,
+      typing: false,
+    })
+    await p.sendInteractive({
+      to: 'lid:123',
+      body: 'Qual horário?',
+      buttons: [
+        { id: 'a', title: 'Manhã' },
+        { id: 'b', title: 'Tarde' },
+      ],
+    })
+    const body = JSON.parse(String(f.calls[0]!.init.body)) as {
+      number: string
+      text: string
+      delay?: number
+    }
+    expect(body.number).toBe('123@lid')
+    expect(body.text).toBe('Qual horário?\n\n1. Manhã\n2. Tarde')
+    expect(body.delay).toBeUndefined()
+  })
+
+  it('refuses templates (official API only) and downloads media as base64', async () => {
+    const f = fakeFetch([
+      { body: { base64: Buffer.from('ogg-bytes').toString('base64'), mimetype: 'audio/ogg' } },
+    ])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+    })
+    await expect(p.sendTemplate({ to: '1', templateName: 't', language: 'pt_BR' })).rejects.toThrow(
+      /API oficial/,
+    )
+    const media = await p.downloadMedia('3A0001')
+    expect(media.buffer.toString()).toBe('ogg-bytes')
+    expect(media.mimeType).toBe('audio/ogg')
+    expect(f.calls[0]!.url).toBe('http://evo/chat/getBase64FromMediaMessage/vox-1')
+    expect(JSON.parse(String(f.calls[0]!.init.body))).toEqual({
+      message: { key: { id: '3A0001' } },
+      convertToMp4: false,
+    })
+  })
+
+  it('spaces out sends on the same number', async () => {
+    const f = fakeFetch([{ body: { key: { id: '1' } } }, { body: { key: { id: '2' } } }])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-throttle',
+      fetchImpl: f.impl,
+      minSendIntervalMs: 120,
+      typing: false,
+    })
+    const t0 = Date.now()
+    await p.sendText({ to: '1', text: 'a' })
+    await p.sendText({ to: '1', text: 'b' })
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(100)
+  })
+})
+
+describe('EvolutionGateway', () => {
+  it('reports a missing instance, returns the QR and registers the webhook with the token header', async () => {
+    const f = fakeFetch([
+      {
+        status: 404,
+        body: {
+          status: 404,
+          error: 'Not Found',
+          response: { message: ['The "vox-1" instance does not exist'] },
+        },
+      },
+      { status: 201, body: { instance: { instanceName: 'vox-1', status: 'close' } } },
+      { status: 201, body: { webhook: {} } },
+      { body: { pairingCode: null, code: '2@abc', base64: 'data:image/png;base64,QR', count: 1 } },
+    ])
+    const g = new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: f.impl })
+    expect(await g.state('vox-1')).toBe('missing')
+    await g.createInstance('vox-1')
+    await g.setWebhook('vox-1', 'http://api:4000/webhooks/evolution', 'tok')
+    expect(await g.connect('vox-1')).toEqual({
+      state: 'connecting',
+      qr: 'data:image/png;base64,QR',
+    })
+    const create = JSON.parse(String(f.calls[1]!.init.body)) as Record<string, unknown>
+    expect(create).toMatchObject({
+      instanceName: 'vox-1',
+      integration: 'WHATSAPP-BAILEYS',
+      groupsIgnore: true,
+    })
+    const hook = JSON.parse(String(f.calls[2]!.init.body)) as {
+      webhook: { url: string; headers: Record<string, string>; events: string[] }
+    }
+    expect(hook.webhook.headers[EVOLUTION_WEBHOOK_HEADER]).toBe('tok')
+    expect(hook.webhook.events).toContain('MESSAGES_UPSERT')
+  })
+
+  it('returns the connected number from fetchInstances when open', async () => {
+    const f = fakeFetch([
+      { body: { instance: { instanceName: 'vox-1', state: 'open' } } },
+      {
+        body: [
+          {
+            name: 'vox-1',
+            ownerJid: '5565911112222@s.whatsapp.net',
+            profileName: 'VOX2you',
+            connectionStatus: 'open',
+          },
+        ],
+      },
+    ])
+    const g = new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: f.impl })
+    expect(await g.info('vox-1')).toEqual({
+      state: 'open',
+      phone: '5565911112222',
+      profileName: 'VOX2you',
+    })
+  })
+})
