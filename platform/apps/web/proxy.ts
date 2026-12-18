@@ -14,7 +14,10 @@ export function proxy(request: NextRequest) {
     url.searchParams.set('next', pathname)
     return NextResponse.redirect(url)
   }
-  if (authed && isPublic) return NextResponse.redirect(new URL('/inbox', request.url))
+  // Only a live access cookie skips the login page: a leftover refresh cookie may no longer be valid,
+  // and bouncing /login → /inbox → /login (on the API's 401) would loop forever.
+  if (isPublic && request.cookies.get('vox_access')?.value)
+    return NextResponse.redirect(new URL('/inbox', request.url))
   return NextResponse.next()
 }
 
