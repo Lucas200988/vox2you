@@ -4,6 +4,7 @@ import type {
   InboundEvent,
   MessagingProvider,
   OutboundInteractive,
+  OutboundLocation,
   OutboundMedia,
   OutboundTemplate,
   OutboundText,
@@ -246,6 +247,16 @@ export class EvolutionProvider implements MessagingProvider {
       media: msg.url,
       ...(msg.caption ? { caption: msg.caption } : {}),
       ...(msg.fileName ? { fileName: msg.fileName } : {}),
+    })
+  }
+
+  async sendLocation(msg: OutboundLocation): Promise<SendResult> {
+    return this.send('/message/sendLocation', {
+      number: toNumber(msg.to),
+      latitude: msg.latitude,
+      longitude: msg.longitude,
+      name: msg.name ?? '',
+      address: msg.address ?? '',
     })
   }
 

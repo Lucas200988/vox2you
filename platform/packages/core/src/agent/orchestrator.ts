@@ -24,6 +24,7 @@ import {
   ConversationSummarizer,
 } from './memory.js'
 import { AgentTools } from './tools/index.js'
+import type { MessagingProvider } from '../providers/messaging.js'
 import type { AgentContext, AgentDeps, AgentRunInput, AgentRunResult, StepRecord } from './types.js'
 import { ProductService } from '../catalog/product-service.js'
 import { ConsentService } from '../crm/consent-service.js'
@@ -43,7 +44,12 @@ import { loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
 import { isSessionWindowOpen } from '../window/policy.js'
 import { createTask } from '../crm/task-service.js'
-import { applyBrandName, renderUnitInfo, visitConfirmationText } from './visit-info.js'
+import {
+  applyBrandName,
+  renderUnitInfo,
+  unitDisplayName,
+  visitConfirmationText,
+} from './visit-info.js'
 
 const COMMERCIAL_INTENTS = new Set([
   'info_request',
@@ -280,6 +286,8 @@ export class AgentOrchestrator {
         city: true,
         state: true,
         address: true,
+        latitude: true,
+        longitude: true,
         phone: true,
         timezone: true,
       },
@@ -1017,6 +1025,7 @@ export class AgentOrchestrator {
         const endsAt = (res.output as { endsAt?: Date } | null)?.endsAt
         ctx.finalReply =
           `${ctx.finalReply ?? ''}\n\n${confirmation(endsAt ? new Date(endsAt) : slot.end)}`.trim()
+        ctx.sendVisitLocation = true
         kept.push(action)
         ctx.stageSuggestion = 'scheduling'
         continue
@@ -1176,6 +1185,7 @@ export class AgentOrchestrator {
         where: { id: message.id },
         data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
       })
+      if (ctx.sendVisitLocation) await this.sendUnitLocation(ctx, messaging, to)
     } catch (err) {
       await db.message.update({
         where: { id: message.id },
@@ -1184,6 +1194,51 @@ export class AgentOrchestrator {
       this.deps.logger.error({ err, messageId: message.id }, 'outbound send failed')
     }
     return message.id
+  }
+
+  /**
+   * Right after a booking confirmation: the unit's pin as a native WhatsApp location, so the lead
+   * opens the route with one tap. Best effort: the confirmation text already has a Maps link.
+   */
+  private async sendUnitLocation(ctx: AgentContext, messaging: MessagingProvider, to: string) {
+    const { latitude, longitude, address, name } = ctx.unit
+    if (latitude == null || longitude == null || !messaging.sendLocation) return
+    const { db } = this.deps
+    const label = unitDisplayName(name)
+    const { message } = await db.$transaction((tx) =>
+      new ConversationService(db).appendMessage(
+        tx,
+        agentContext(ctx.input.tenantId),
+        ctx.input.conversationId,
+        {
+          direction: 'outbound',
+          type: 'location',
+          authorType: 'agent',
+          text: `📍 ${label}${address ? ` — ${address}` : ''}`,
+          status: 'queued',
+          agentRunId: ctx.runId,
+        },
+      ),
+    )
+    try {
+      const sent = await messaging.sendLocation({
+        to,
+        latitude,
+        longitude,
+        name: label,
+        ...(address ? { address } : {}),
+      })
+      await db.message.update({
+        where: { id: message.id },
+        data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
+      })
+    } catch (err) {
+      await db.message.update({
+        where: { id: message.id },
+        data: { status: 'failed', errorTitle: (err as Error).message },
+      })
+      this.deps.logger.warn({ err, messageId: message.id }, 'visit location not sent')
+    }
   }
 
   private async updateCrm(ctx: AgentContext) {

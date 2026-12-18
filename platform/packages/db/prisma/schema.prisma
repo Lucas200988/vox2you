@@ -74,6 +74,9 @@ model Unit {
   city      String?
   state     String?
   address   String?
+  /// Map pin sent to the lead with the visit confirmation (WhatsApp location message)
+  latitude  Float?
+  longitude Float?
   phone     String?
   email     String?
   status    String   @default("active")

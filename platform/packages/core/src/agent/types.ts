@@ -117,6 +117,9 @@ export interface AgentContext {
     city: string | null
     state: string | null
     address: string | null
+    /** Map pin for the visit confirmation (null when not registered) */
+    latitude: number | null
+    longitude: number | null
     phone: string | null
     timezone: string
     /** Length of a visit on the unit's default calendar (minutes) */
@@ -136,6 +139,8 @@ export interface AgentContext {
   generation: Generation | null
   validation: ValidationResult | null
   finalReply: string | null
+  /** A visit was booked in this run: the unit's map pin follows the reply */
+  sendVisitLocation?: boolean
   actions: AgentAction[]
   decision: 'reply' | 'handoff' | 'silent' | 'template_required' | 'blocked'
   decisionReason: string | null
