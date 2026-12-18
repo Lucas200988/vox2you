@@ -38,6 +38,8 @@ export interface EvolutionGatewayConfig {
   /** AUTHENTICATION_API_KEY of the gateway */
   apiKey: string
   fetchImpl?: typeof fetch
+  /** Wait between state checks while a stale session settles after a restart (tests use 0) */
+  settleMs?: number
 }
 
 export interface EvolutionConfig extends EvolutionGatewayConfig {
@@ -151,9 +153,12 @@ export class EvolutionGateway {
   }
 
   /**
-   * Unlinks the phone. The instance remains, so a new QR can be generated later. When the gateway
-   * cannot log out because the session already dropped ("500 Connection Closed"), the instance is
-   * deleted instead: that clears the stale session, and the next "Conectar" recreates it.
+   * Unlinks the phone. The instance remains, so a new QR can be generated later.
+   *
+   * A phone unlinked on the device itself leaves the gateway saying "open" over a dead socket: logout
+   * then fails with "500 Connection Closed", and delete fails too (it logs out first). A restart makes
+   * Baileys reconnect, WhatsApp answers "logged out" and the gateway marks the instance "close"; the
+   * instance is then deleted (stale session and stored chats go away) and "Conectar" recreates it.
    */
   async logout(instance: string): Promise<void> {
     try {
@@ -162,6 +167,14 @@ export class EvolutionGateway {
       // Not connected / already gone: nothing to unlink
       if (isNotFound(err) || isBadRequest(err)) return
       if ((statusOf(err) ?? 0) < 500) throw err
+      await this.request(`/instance/restart/${enc(instance)}`, { method: 'POST' }).catch(() => {})
+      const wait = this.cfg.settleMs ?? 2000
+      for (let i = 0; i < 10; i++) {
+        const s = await this.state(instance).catch(() => 'open' as const)
+        if (s === 'missing') return
+        if (s === 'close') break
+        if (wait) await new Promise((r) => setTimeout(r, wait))
+      }
       try {
         await this.deleteInstance(instance)
       } catch {

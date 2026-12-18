@@ -362,36 +362,38 @@ describe('EvolutionGateway', () => {
     expect(hook.webhook.events).toContain('MESSAGES_UPSERT')
   })
 
-  it('logs out, and deletes the instance when the session already dropped (500 Connection Closed)', async () => {
-    const ok = fakeFetch([{ body: { status: 'SUCCESS' } }])
-    await new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: ok.impl }).logout(
-      'vox-1',
-    )
-    expect(ok.calls.map((c) => c.url)).toEqual(['http://evo/instance/logout/vox-1'])
+  it('logs out; a dead session ("500 Connection Closed") is restarted, settles to close and is deleted', async () => {
+    const gw = (impl: typeof fetch) =>
+      new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: impl, settleMs: 0 })
+    const calls = (f: { calls: Call[] }) => f.calls.map((c) => `${c.init.method} ${c.url}`)
 
-    const closed = fakeFetch([
+    const ok = fakeFetch([{ body: { status: 'SUCCESS' } }])
+    await gw(ok.impl).logout('vox-1')
+    expect(calls(ok)).toEqual(['DELETE http://evo/instance/logout/vox-1'])
+
+    const stale = fakeFetch([
       { status: 500, body: { response: { message: 'Error: Connection Closed' } } },
+      { body: { instance: { instanceName: 'vox-1', status: 'connecting' } } },
+      { body: { instance: { instanceName: 'vox-1', state: 'open' } } },
+      { body: { instance: { instanceName: 'vox-1', state: 'close' } } },
       { body: { status: 'SUCCESS' } },
     ])
-    await new EvolutionGateway({
-      baseUrl: 'http://evo',
-      apiKey: 'k',
-      fetchImpl: closed.impl,
-    }).logout('vox-1')
-    expect(closed.calls.map((c) => c.url)).toEqual([
-      'http://evo/instance/logout/vox-1',
-      'http://evo/instance/delete/vox-1',
+    await gw(stale.impl).logout('vox-1')
+    expect(calls(stale)).toEqual([
+      'DELETE http://evo/instance/logout/vox-1',
+      'POST http://evo/instance/restart/vox-1',
+      'GET http://evo/instance/connectionState/vox-1',
+      'GET http://evo/instance/connectionState/vox-1',
+      'DELETE http://evo/instance/delete/vox-1',
     ])
 
-    const down = fakeFetch([
+    const stuck = fakeFetch([
       { status: 500, body: { response: { message: 'Error: Connection Closed' } } },
-      { status: 500, body: { response: { message: 'boom' } } },
+      { body: {} },
+      { body: { instance: { state: 'close' } } },
+      { status: 400, body: { response: { message: ['Error: Connection Closed'] } } },
     ])
-    await expect(
-      new EvolutionGateway({ baseUrl: 'http://evo', apiKey: 'k', fetchImpl: down.impl }).logout(
-        'vox-1',
-      ),
-    ).rejects.toThrow(/Connection Closed/)
+    await expect(gw(stuck.impl).logout('vox-1')).rejects.toThrow(/Connection Closed/)
   })
 
   it('returns the connected number from fetchInstances when open', async () => {
