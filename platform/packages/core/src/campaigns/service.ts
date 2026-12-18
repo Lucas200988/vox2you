@@ -97,6 +97,7 @@ export class CampaignService {
       ...(segment.createdBefore ? { createdAt: { lte: new Date(segment.createdBefore) } } : {}),
       contact: {
         phone: { not: null },
+        nonCommercialReason: null,
         ...(segment.sources?.length ? { source: { in: segment.sources } } : {}),
         consents: { none: { purpose: 'marketing', status: 'opted_out' } },
       },

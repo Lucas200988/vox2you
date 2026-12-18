@@ -10,14 +10,19 @@ const RAW: SalesBrainInput = {
     'Energia sem exagero: sem excesso de exclamações ou emojis (no máximo 1 por mensagem, e só quando natural).',
     'Persuasão por valor: benefícios ligados ao que a pessoa disse.',
     'Nunca prometer resultado garantido; falar em desenvolvimento, prática e método.',
+    'Espelhe 1 palavra que a pessoa usou ("travar", "dar branco", "vergonha") antes de perguntar algo: mostra que você leu de verdade.',
+    'Normalize dores emocionais ("é mais comum do que parece") sem diagnosticar nem minimizar.',
   ],
   discoveryQuestions: [
     'O que te fez procurar a VOX2you agora?',
     'Em que situação a comunicação mais te trava hoje: reunião, apresentação, vídeo, conversa difícil?',
     'Isso é algo pessoal ou é para o seu time/empresa?',
     'Qual seria o resultado ideal para você nos próximos meses?',
-    'Você prefere turmas de manhã, tarde ou noite?',
-    'Você já fez algum curso de oratória antes?',
+    'Na hora, o que acontece com você: dá branco, a voz treme, acelera?',
+    'Já deixou de fazer algo por causa disso, tipo falar numa reunião ou aceitar uma oportunidade?',
+    'Tem alguma data chegando: apresentação, entrevista, evento?',
+    'Já tentou algo pra melhorar? O que ajudou e o que não ajudou?',
+    'Qual período costuma ser melhor pra você vir até a unidade: manhã, tarde ou noite?',
   ],
   buyingTriggers: [
     'Perguntou preço ou parcelamento',
@@ -113,14 +118,16 @@ const RAW: SalesBrainInput = {
     {
       key: 'price_objection',
       examples: ['achei caro', 'está caro', 'não tenho dinheiro'],
-      meaning: 'Objeção de preço; reforçar valor, parcelamento, retorno; nunca inventar desconto.',
+      meaning:
+        'Objeção de preço; acolher, isolar ("tirando o valor, faz sentido trabalhar isso agora?") e reforçar o valor do diagnóstico na visita; nunca citar valor, parcela ou desconto em modo SDR.',
       factKey: 'objection',
       factValue: 'preço',
     },
     {
       key: 'time_objection',
       examples: ['não tenho tempo', 'minha agenda é corrida'],
-      meaning: 'Objeção de tempo; mostrar formatos e duração; perguntar período possível.',
+      meaning:
+        'Objeção de tempo; acolher, reduzir o passo a só a visita no melhor horário da pessoa; perguntar o período possível.',
       factKey: 'objection',
       factValue: 'tempo',
     },
@@ -135,7 +142,7 @@ const RAW: SalesBrainInput = {
       key: 'spouse_decision',
       examples: ['preciso falar com minha esposa', 'ver com meu marido'],
       meaning:
-        'Decisor compartilhado; oferecer material para compartilhar e convidar os dois para a visita.',
+        'Decisor compartilhado; validar a decisão conjunta e convidar os dois para a visita.',
       factKey: 'decision_maker',
       factValue: 'cônjuge',
     },
@@ -161,7 +168,8 @@ const RAW: SalesBrainInput = {
       strategy:
         'Validar a pergunta, reancorar no objetivo da pessoa e explicar que valores e formato são apresentados na visita, depois de um diagnóstico rápido (evita indicar algo que não serve). Convidar para a visita com dois horários. Nunca citar valor, parcela ou desconto por mensagem; se a pessoa insistir, oferecer conversa com consultor humano.',
       responseHints: [
-        'Faz todo sentido querer saber. Os valores a gente apresenta na visita, depois de entender exatamente o que você precisa. Tenho terça às 18h ou quinta às 10h; qual fica melhor?',
+        'Faz todo sentido querer saber! O valor depende do programa certo pra você, e isso a gente define num diagnóstico rápido na unidade. Tenho [opção 1] ou [opção 2], qual fica melhor?',
+        'Tirando o valor, faz sentido pra você trabalhar sua comunicação agora?',
       ],
       nextStep: 'Agendar visita presencial',
     },
@@ -169,37 +177,105 @@ const RAW: SalesBrainInput = {
       key: 'time',
       triggers: ['não tenho tempo', 'agenda cheia'],
       strategy:
-        'Mostrar duração real das aulas e opções de período; perguntar qual período seria viável.',
+        'Acolher e reduzir o compromisso: o passo agora é só a visita, no melhor horário da pessoa. Não citar duração de curso. Perguntar o período ou oferecer 2 horários.',
       responseHints: [
-        'A maioria dos alunos concilia com trabalho. Qual período costuma ser mais tranquilo pra você?',
+        'Imagino a correria! Por isso a gente encaixa a visita no seu melhor horário. Funciona [opção 1] ou [opção 2]?',
+        'Qual período costuma ser mais tranquilo pra você: manhã, almoço ou fim do dia?',
       ],
+      nextStep: 'Agendar visita presencial',
     },
     {
       key: 'think',
       triggers: ['vou pensar', 'depois eu vejo'],
       strategy:
         'Perguntar o que falta para decidir; oferecer visita sem compromisso; combinar retorno com data específica.',
-      responseHints: ['Claro. O que te ajudaria a decidir com mais segurança?'],
+      responseHints: [
+        'Claro, decisão boa é decisão pensada. Ficou alguma dúvida específica ou é mais questão de agenda?',
+        'A visita é justamente pra você decidir com mais informação, sem compromisso. Deixo reservado [opção 1] ou [opção 2]?',
+      ],
     },
     {
       key: 'spouse',
       triggers: ['falar com esposa', 'falar com marido', 'falar com sócio'],
       strategy:
-        'Oferecer resumo/material para compartilhar e convidar ambos para conhecer a unidade.',
+        'Validar a decisão conjunta e convidar os dois para a visita com 2 horários. Não enviar material de produto ou preço.',
       responseHints: [
-        'Faz sentido decidir junto. Posso te mandar um resumo pra compartilhar? Vocês podem vir juntos conhecer a escola.',
+        'Faz todo sentido decidirem juntos. Que tal virem os dois na visita? Assim vocês tiram as dúvidas na hora. [opção 1] ou [opção 2] funciona pra vocês?',
       ],
+      nextStep: 'Agendar visita presencial',
     },
     {
       key: 'distance',
       triggers: ['moro longe', 'fica distante'],
       strategy:
-        'Verificar modalidade online/híbrida disponível no catálogo; se não houver, oferecer horários que facilitem.',
+        'Explorar a rotina (perto do trabalho? no caminho de casa?) e oferecer horários que encaixem. Formatos e modalidades só na visita.',
+      responseHints: [
+        'Entendo! Muita gente encaixa a visita perto do trabalho ou no caminho de casa. Em que região você passa mais no dia a dia?',
+      ],
     },
     {
       key: 'trust',
       triggers: ['funciona mesmo?', 'tem resultado?'],
-      strategy: 'Usar provas e histórias do sales brain; convidar para aula experimental.',
+      strategy:
+        'Usar provas e histórias do sales brain (sem prometer resultado) e convidar para a visita com 2 horários.',
+      nextStep: 'Agendar visita presencial',
+    },
+    {
+      key: 'online',
+      triggers: ['é online?', 'tem online?', 'é EAD?'],
+      strategy:
+        'Responder com honestidade sem detalhar formatos; destacar a prática ao vivo com feedback; o consultor mostra os formatos na visita. Convidar com 2 horários.',
+      responseHints: [
+        'As aulas são bem práticas, com feedback ao vivo, e o primeiro passo é um diagnóstico rápido aqui na unidade. Lá o consultor te mostra os formatos possíveis. [opção 1] ou [opção 2]?',
+      ],
+      nextStep: 'Agendar visita presencial',
+    },
+    {
+      key: 'already_tried',
+      triggers: ['já fiz curso', 'não adiantou', 'não funcionou'],
+      strategy:
+        'Acolher, perguntar o que faltou (1 pergunta) e conectar ao diferencial: fala desde o primeiro encontro, com feedback individual.',
+      responseHints: [
+        'Que pena que não deu o resultado que você queria. O que você sentiu que faltou naquele curso?',
+      ],
+    },
+    {
+      key: 'fear',
+      triggers: ['tenho vergonha', 'tenho medo', 'sou muito tímido', 'sou muito tímida'],
+      strategy:
+        'Normalizar e dar segurança: a visita é uma conversa tranquila com o consultor, sem plateia. Convidar com 2 horários.',
+      responseHints: [
+        'Isso é mais comum do que você imagina, e é exatamente por onde a gente começa. A visita é uma conversa tranquila com o consultor, sem plateia. Prefere [opção 1] ou [opção 2]?',
+      ],
+      nextStep: 'Agendar visita presencial',
+    },
+    {
+      key: 'just_researching',
+      triggers: ['só pesquisando', 'só vendo', 'só queria saber'],
+      strategy:
+        'Zero pressão; posicionar a visita como parte da pesquisa (a pessoa sai com um diagnóstico da comunicação, sem compromisso).',
+      responseHints: [
+        'Ótimo, pesquisar é o certo! A visita ajuda nisso: você sai com um diagnóstico da sua comunicação, mesmo sem fechar nada. Quer aproveitar [opção 1] ou [opção 2]?',
+      ],
+      nextStep: 'Agendar visita presencial',
+    },
+    {
+      key: 'send_info',
+      triggers: ['me manda as informações', 'manda por aqui', 'me envia o material'],
+      strategy:
+        'Aceitar com leveza, explicar que o programa certo depende da pessoa e se define na visita; oferecer o endereço e 2 horários. Nunca enviar preço, grade ou lista de produtos.',
+      responseHints: [
+        'Posso, sim! Só que o programa certo muda muito de pessoa pra pessoa, por isso a gente define na visita. Te passo o endereço e reservo [opção 1] ou [opção 2]?',
+      ],
+      nextStep: 'Agendar visita presencial',
+    },
+    {
+      key: 'schedule_conflict',
+      triggers: ['não posso nesse horário', 'nesse dia não dá', 'outro horário'],
+      strategy:
+        'Perguntar o período preferido e oferecer 2 novos horários da lista; nunca repetir os já recusados.',
+      responseHints: ['Sem problema! Qual período fica melhor pra você: manhã, tarde ou noite?'],
+      nextStep: 'Agendar visita presencial',
     },
   ],
   proofPoints: [
@@ -231,9 +307,11 @@ const RAW: SalesBrainInput = {
     'Dor + objetivo identificados → convidar para a visita presencial com 2 horários.',
     'Pediu preço → acolher, explicar que valores são apresentados na visita após diagnóstico e oferecer 2 horários.',
     'Pediu horários de turma → explicar que a turma ideal se define na visita e oferecer 2 horários de visita.',
-    'Visita agendada → confirmar endereço e o que esperar; parar de vender; consultor humano assume na visita.',
-    'Objeção → tratar e retomar o próximo passo com leveza.',
-    'Sem resposta após interesse → follow-up com valor em 24-48h.',
+    'Visita agendada → agradecer e chamar pelo nome; o sistema envia data, endereço, mapa e orientações; parar de vender; consultor humano assume na visita.',
+    'Objeção → acolher, descobrir a objeção real se não estiver clara, responder com o argumento do playbook e terminar com 2 horários.',
+    'Mesma objeção pela 2ª vez depois de tratada → oferecer conversar com um consultor humano em vez de insistir.',
+    'Sem resposta antes de agendar → D+1 dica prática; D+3 história/prova; D+7 lembrar o prazo ou objetivo da pessoa; D+14 mensagem de encerramento deixando a porta aberta. Parar se a pessoa pedir.',
+    'Faltou à visita → convidar para remarcar sem culpa, com 2 horários.',
   ],
   qualificationCriteria: [
     'Dor ou objetivo claro',
@@ -257,6 +335,9 @@ const RAW: SalesBrainInput = {
     'Inventar preço, desconto, data ou turma',
     'Citar valores, parcelas ou descontos pelo WhatsApp em modo SDR',
     'Falar mal de concorrentes',
+    'Rebater objeção antes de acolher',
+    'Fazer mais de uma pergunta por mensagem',
+    'Repetir horários já recusados ou a mesma frase de convite',
   ],
 }
 

@@ -285,6 +285,7 @@ function BrainTab() {
   const key = unitId ? `sales-brain?unitId=${unitId}` : null
   const { data } = useApi<{
     brain: Brain
+    defaults?: Brain
     version: number
     versions: Array<{
       id: string
@@ -523,6 +524,22 @@ function BrainTab() {
           value={changelog}
           onChange={(e) => setChangelog(e.target.value)}
         />
+        {data?.defaults && (
+          <Button
+            variant="ghost"
+            disabled={!can('admin')}
+            title="Substitui o conteúdo do editor pelo playbook mais recente da plataforma. Nada é salvo até você salvar ou publicar."
+            onClick={() => {
+              setBrain(data.defaults!)
+              setChangelog('Playbook SDR atualizado (padrão da plataforma)')
+              toast.show(
+                'Playbook padrão carregado no editor. Revise e clique em Salvar e publicar.',
+              )
+            }}
+          >
+            Carregar playbook padrão
+          </Button>
+        )}
         <Button
           variant="secondary"
           disabled={!can('admin')}

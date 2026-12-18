@@ -2,6 +2,7 @@ import type { Db, DbTx, Prisma } from '@vox/db'
 import { truncate } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import { NotFoundError } from '../errors.js'
+import { FollowUpService } from '../followup/service.js'
 import { assertUnitAccess, unitScope, type TenantContext } from '../tenant/context.js'
 
 export interface AppendMessageInput {
@@ -134,7 +135,8 @@ export class ConversationService {
     })
   }
 
-  async list(ctx: TenantContext, filters: { unitId?: string; mode?: string; status?: string; assigneeId?: string; q?: string; limit?: number; cursor?: string }) {
+  /** `category`: commercial (default) hides contacts marked non-commercial; non_commercial shows only them. */
+  async list(ctx: TenantContext, filters: { unitId?: string; mode?: string; status?: string; assigneeId?: string; q?: string; category?: 'commercial' | 'non_commercial'; limit?: number; cursor?: string }) {
     const where: Prisma.ConversationWhereInput = {
       tenantId: ctx.tenantId,
       ...unitScope(ctx),
@@ -142,12 +144,15 @@ export class ConversationService {
       ...(filters.mode ? { mode: filters.mode } : {}),
       status: filters.status ?? 'open',
       ...(filters.assigneeId ? { assigneeId: filters.assigneeId } : {}),
-      ...(filters.q ? { contact: { OR: [{ name: { contains: filters.q, mode: 'insensitive' } }, { phone: { contains: filters.q.replace(/\D/g, '') } }] } } : {}),
+      contact: {
+        nonCommercialReason: filters.category === 'non_commercial' ? { not: null } : null,
+        ...(filters.q ? { OR: [{ name: { contains: filters.q, mode: 'insensitive' } }, { phone: { contains: filters.q.replace(/\D/g, '') } }] } : {}),
+      },
     }
     return this.db.conversation.findMany({
       where,
       include: {
-        contact: { select: { id: true, name: true, phone: true, profileType: true, source: true } },
+        contact: { select: { id: true, name: true, phone: true, profileType: true, source: true, nonCommercialReason: true } },
         lead: { select: { id: true, score: true, stage: { select: { key: true, name: true, color: true } }, interestProduct: { select: { name: true } }, owner: { select: { id: true, name: true } } } },
         assignee: { select: { id: true, name: true } },
         channel: { select: { kind: true, name: true } },
@@ -223,6 +228,68 @@ export class ConversationService {
       if (mode === 'human' && updated.assigneeId && conversation.leadId) {
         await tx.lead.update({ where: { id: conversation.leadId }, data: { ownerId: updated.assigneeId } })
       }
+      return updated
+    })
+  }
+
+  /**
+   * Takes the conversation's contact out of the sales flow (a CV, a personal matter, another VOX2you
+   * unit, internal topics…) or back into it (`reason: null`). Out of it: the agent stays silent with this
+   * contact in every conversation, pending follow-ups are cancelled, campaigns skip it and its open lead
+   * is archived so it leaves the funnel and the metrics.
+   */
+  async setNonCommercial(
+    ctx: TenantContext,
+    conversationId: string,
+    input: { reason: string | null; note?: string },
+  ) {
+    const conversation = await this.get(ctx, conversationId)
+    const marking = input.reason !== null
+    return this.db.$transaction(async (tx) => {
+      await tx.contact.update({
+        where: { id: conversation.contactId },
+        data: marking
+          ? {
+              nonCommercialReason: input.reason,
+              nonCommercialNote: input.note?.trim() || null,
+              nonCommercialAt: new Date(),
+            }
+          : { nonCommercialReason: null, nonCommercialNote: null, nonCommercialAt: null },
+      })
+      const leads = await tx.lead.findMany({
+        where: {
+          tenantId: ctx.tenantId,
+          contactId: conversation.contactId,
+          status: marking ? { in: ['open', 'nurture'] } : 'archived',
+        },
+        select: { id: true },
+      })
+      for (const lead of leads) {
+        if (marking) await FollowUpService.cancelPendingTx(tx, lead.id, 'non_commercial')
+        await tx.lead.update({
+          where: { id: lead.id },
+          data: marking
+            ? { status: 'archived', nextFollowupAt: null, nextFollowupReason: null }
+            : { status: 'open' },
+        })
+      }
+      // 'paused' = nobody's queue: the agent is silent and no handoff notification goes out.
+      // Back in the sales flow the agent resumes only if it was paused by this switch.
+      const mode = marking ? 'paused' : conversation.mode === 'paused' ? 'ai' : conversation.mode
+      const updated = await tx.conversation.update({
+        where: { id: conversationId },
+        data: { mode },
+      })
+      if (mode !== conversation.mode)
+        await emitEvent(tx, {
+          type: 'conversation.mode_changed',
+          tenantId: ctx.tenantId,
+          unitId: conversation.unitId,
+          aggregateType: 'conversation',
+          aggregateId: conversationId,
+          payload: { from: conversation.mode, to: mode, nonCommercial: input.reason },
+          actor: ctx.actor,
+        })
       return updated
     })
   }

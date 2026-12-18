@@ -35,6 +35,8 @@ export interface ResolvedAgentSettings {
   /** sdr: only qualifies and books the in-person visit, never quotes prices. closer: may present offers. */
   salesMode: SalesMode
   visitLabel: string
+  /** Practical details sent with every booking confirmation (where to go, what to bring, parking…) */
+  visitInstructions: string | null
   persona: string | null
   tone: string | null
   models: ModelRouting
@@ -68,13 +70,19 @@ export async function loadAgentSettings(
       } | null
     )?.rules ?? []
   const extra =
-    (row?.extra as { llmVerify?: boolean; salesMode?: SalesMode; visitLabel?: string } | null) ?? {}
+    (row?.extra as {
+      llmVerify?: boolean
+      salesMode?: SalesMode
+      visitLabel?: string
+      visitInstructions?: string | null
+    } | null) ?? {}
   return {
     unitId,
     enabled: row?.enabled ?? true,
-    agentName: row?.agentName ?? 'Consultor VOX2you',
+    agentName: row?.agentName ?? 'Consultor VOX',
     salesMode: extra.salesMode === 'closer' ? 'closer' : 'sdr',
     visitLabel: extra.visitLabel?.trim() || DEFAULT_VISIT_LABEL,
+    visitInstructions: extra.visitInstructions?.trim() || null,
     persona: row?.persona ?? null,
     tone: row?.tone ?? null,
     models,

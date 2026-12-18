@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
-import { ConversationModeSchema, CopilotRequestSchema, EvaluationScoresSchema, SendMessageSchema } from '@vox/shared'
+import { ConversationModeSchema, ConversationNonCommercialSchema, CopilotRequestSchema, EvaluationScoresSchema, SendMessageSchema } from '@vox/shared'
 import { ConversationService, ConversationEvaluator, CopilotService, OutboundService, sessionWindowRemainingMinutes } from '@vox/core'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -8,7 +8,7 @@ const IdParams = z.object({ id: z.string().uuid() })
 export const conversationRoutes: FastifyPluginAsync = async (app) => {
   const conversations = new ConversationService(app.ctx.db)
 
-  app.get('/', { schema: { tags: ['inbox'], querystring: z.object({ unitId: z.string().uuid().optional(), mode: z.enum(['ai', 'human', 'paused']).optional(), status: z.enum(['open', 'closed']).optional(), assigneeId: z.string().uuid().optional(), q: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().uuid().optional() }) }, preHandler: app.requireAuth('inbox:read') }, async (req) => {
+  app.get('/', { schema: { tags: ['inbox'], querystring: z.object({ unitId: z.string().uuid().optional(), mode: z.enum(['ai', 'human', 'paused']).optional(), status: z.enum(['open', 'closed']).optional(), assigneeId: z.string().uuid().optional(), q: z.string().optional(), category: z.enum(['commercial', 'non_commercial']).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().uuid().optional() }) }, preHandler: app.requireAuth('inbox:read') }, async (req) => {
     const items = await conversations.list(req.auth!, req.query as Parameters<ConversationService['list']>[1])
     return { items: items.map((c) => ({ ...c, windowRemainingMin: sessionWindowRemainingMinutes(c.lastInboundAt) })), nextCursor: items.length ? items[items.length - 1]!.id : null }
   })
@@ -40,6 +40,17 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
     const auth = req.auth!
     const updated = await conversations.setMode(auth, (req.params as z.infer<typeof IdParams>).id, body.mode, { assigneeId: body.assigneeId ?? (body.mode === 'human' ? auth.userId : undefined), reason: body.reason })
     await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: updated.unitId, conversationId: updated.id, payload: { mode: updated.mode, assigneeId: updated.assigneeId }, at: new Date().toISOString() })
+    return { conversation: updated }
+  })
+
+  // Takes the contact out of (or back into) the sales flow: CV, personal matter, another unit, internal…
+  app.post('/:id/non-commercial', { schema: { tags: ['inbox'], params: IdParams, body: ConversationNonCommercialSchema }, preHandler: app.requireAuth('inbox:write') }, async (req) => {
+    const body = req.body as z.infer<typeof ConversationNonCommercialSchema>
+    const auth = req.auth!
+    const id = (req.params as z.infer<typeof IdParams>).id
+    const updated = await conversations.setNonCommercial(auth, id, { reason: body.reason, note: body.note })
+    await app.ctx.db.auditLog.create({ data: { tenantId: auth.tenantId, userId: auth.userId ?? null, actor: auth.actor, action: body.reason ? 'contact.non_commercial' : 'contact.commercial', entityType: 'conversation', entityId: id, after: { reason: body.reason, note: body.note ?? null } } })
+    await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: updated.unitId, conversationId: updated.id, payload: { mode: updated.mode, nonCommercialReason: body.reason }, at: new Date().toISOString() })
     return { conversation: updated }
   })
 

@@ -6,7 +6,12 @@ import {
   SalesBrainSchema,
   type PromptKey,
 } from '@vox/shared'
-import { PromptAdminService, SalesBrainService, PromptImprovementService } from '@vox/core'
+import {
+  DEFAULT_SALES_BRAIN,
+  PromptAdminService,
+  SalesBrainService,
+  PromptImprovementService,
+} from '@vox/core'
 
 export const promptRoutes: FastifyPluginAsync = async (app) => {
   const prompts = new PromptAdminService(app.ctx.db)
@@ -101,7 +106,12 @@ export const promptRoutes: FastifyPluginAsync = async (app) => {
     async (req) => {
       const q = req.query as { unitId: string; env?: 'production' | 'staging' }
       const current = await brain.resolve(q.unitId, q.env)
-      return { ...current, versions: await brain.list(req.auth!, q.unitId) }
+      // defaults: the platform's latest playbook, so an admin can load it into the editor and publish it
+      return {
+        ...current,
+        versions: await brain.list(req.auth!, q.unitId),
+        defaults: DEFAULT_SALES_BRAIN,
+      }
     },
   )
 

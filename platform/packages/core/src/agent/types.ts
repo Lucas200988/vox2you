@@ -50,6 +50,8 @@ export interface MemorySnapshot {
     source: string | null
     city: string | null
     company?: { name: string } | null
+    /** Marked by a CRM user as not a sales contact: the agent stays silent */
+    nonCommercialReason?: string | null
   }
   lead: {
     id: string
@@ -109,7 +111,17 @@ export interface AgentContext {
   startedAt: number
   trace: TraceHandle
   settings: ResolvedAgentSettings
-  unit: { id: string; name: string; city: string | null; timezone: string }
+  unit: {
+    id: string
+    name: string
+    city: string | null
+    state: string | null
+    address: string | null
+    phone: string | null
+    timezone: string
+    /** Length of a visit on the unit's default calendar (minutes) */
+    visitDurationMin: number | null
+  }
   salesBrain: SalesBrain
   salesBrainVersion: number
   promptVersions: Record<string, number>

@@ -13,8 +13,11 @@ import {
   ThumbsUp,
   User,
   AlertTriangle,
+  Ban,
   ShieldCheck,
+  Undo2,
 } from 'lucide-react'
+import { NON_COMMERCIAL_REASONS, nonCommercialLabel } from './non-commercial'
 import { api, useApi } from '@/lib/api'
 import { cn, fmtDate } from '@/lib/utils'
 import type { ConversationDetail, Message } from '@/lib/types'
@@ -61,6 +64,23 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
   const windowOpen = !WINDOWED.includes(conv.channel.kind) || conv.windowRemainingMin > 0
   const isHuman = conv.mode === 'human'
   const approved = (templates?.items ?? []).filter((t) => t.status === 'approved')
+
+  const nonCommercial = conv.contact.nonCommercialReason ?? null
+
+  async function setNonCommercial(reason: string | null) {
+    try {
+      await api.post(`conversations/${conversationId}/non-commercial`, { reason })
+      await mutate(`conversations/${conversationId}`)
+      await mutate((k) => typeof k === 'string' && k.startsWith('conversations/?'))
+      toast.show(
+        reason
+          ? `Marcada como não comercial (${nonCommercialLabel(reason)}). A IA não responde mais este contato e ele saiu do funil.`
+          : 'Contato de volta ao comercial. A IA voltou a atender.',
+      )
+    } catch (e) {
+      toast.show((e as Error).message, 'err')
+    }
+  }
 
   async function setMode(mode: 'ai' | 'human') {
     await api.post(`conversations/${conversationId}/mode`, { mode })
@@ -113,7 +133,16 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isHuman ? (
+          {nonCommercial ? (
+            <>
+              <Badge tone="slate">
+                <Ban className="h-3 w-3" /> Não comercial · {nonCommercialLabel(nonCommercial)}
+              </Badge>
+              <Button size="sm" variant="secondary" onClick={() => setNonCommercial(null)}>
+                <Undo2 className="h-3.5 w-3.5" /> Voltar para comercial
+              </Button>
+            </>
+          ) : isHuman ? (
             <>
               <Badge tone="amber">
                 <User className="h-3 w-3" /> {conv.assignee?.name ?? 'Humano'}
@@ -131,6 +160,21 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
                 <User className="h-3.5 w-3.5" /> Assumir conversa
               </Button>
             </>
+          )}
+          {!nonCommercial && (
+            <select
+              value=""
+              title="Tirar do comercial: a IA para de responder e o contato sai do funil"
+              onChange={(e) => e.target.value && void setNonCommercial(e.target.value)}
+              className="h-8 rounded-md border bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"
+            >
+              <option value="">Não comercial…</option>
+              {NON_COMMERCIAL_REASONS.map((r) => (
+                <option key={r.key} value={r.key}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
           )}
           <Button
             size="sm"

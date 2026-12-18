@@ -43,6 +43,7 @@ import { loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
 import { isSessionWindowOpen } from '../window/policy.js'
 import { createTask } from '../crm/task-service.js'
+import { applyBrandName, renderUnitInfo, visitConfirmationText } from './visit-info.js'
 
 const COMMERCIAL_INTENTS = new Set([
   'info_request',
@@ -273,9 +274,23 @@ export class AgentOrchestrator {
     const { db, providers, prompts } = this.deps
     const unit = await db.unit.findFirst({
       where: { id: input.unitId, tenantId: input.tenantId },
-      select: { id: true, name: true, city: true, timezone: true },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        state: true,
+        address: true,
+        phone: true,
+        timezone: true,
+      },
     })
     if (!unit) throw new Error(`Unit ${input.unitId} not found for tenant`)
+    // same calendar the booking uses: the default one, else the first
+    const calendar = await db.calendar.findFirst({
+      where: { unitId: input.unitId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      select: { slotDurationMin: true },
+    })
     const settings = await loadAgentSettings(db, input.unitId, providers.models)
     if (input.overrides?.persona) settings.persona = input.overrides.persona
     if (input.overrides?.model)
@@ -317,7 +332,7 @@ export class AgentOrchestrator {
       startedAt: Date.now(),
       trace,
       settings,
-      unit,
+      unit: { ...unit, visitDurationMin: calendar?.slotDurationMin ?? null },
       salesBrain: brain,
       salesBrainVersion: version,
       promptVersions: {},
@@ -415,6 +430,12 @@ export class AgentOrchestrator {
     if (ctx.input.kind !== 'playground' && m.conversation.mode !== 'ai') {
       ctx.decision = 'silent'
       ctx.decisionReason = `conversation_mode:${m.conversation.mode}`
+      return true
+    }
+    // a contact taken out of the sales flow in the CRM stays silent in every conversation, new ones too
+    if (ctx.input.kind !== 'playground' && m.contact.nonCommercialReason) {
+      ctx.decision = 'silent'
+      ctx.decisionReason = `non_commercial:${m.contact.nonCommercialReason}`
       return true
     }
     if (!ctx.settings.enabled && ctx.input.kind !== 'playground') {
@@ -693,12 +714,18 @@ export class AgentOrchestrator {
       sdr
         ? sdrModeRules(ctx.settings.visitLabel)
         : 'MODO CLOSER: você pode apresentar ofertas do <catalog> e conduzir até agendamento ou matrícula.',
+      renderUnitInfo(ctx.unit, {
+        businessHours: ctx.settings.businessHours,
+        visitInstructions: ctx.settings.visitInstructions,
+        visitLabel: ctx.settings.visitLabel,
+        visitDurationMin: ctx.unit.visitDurationMin,
+      }),
       ctx.memory.upcomingAppointment
         ? `VISITA JÁ AGENDADA: ${formatInZone(ctx.memory.upcomingAppointment.startsAt, ctx.unit.timezone, "EEEE dd/MM 'às' HH:mm")} (iso: ${ctx.memory.upcomingAppointment.startsAt.toISOString()}). Se a pessoa quiser mudar o horário, ofereça opções da lista de horários disponíveis e use a ação reschedule_appointment com o iso exato do novo horário. Se quiser cancelar, use cancel_appointment e ofereça reagendar depois. Não crie uma segunda visita.`
         : '',
       `Intenção detectada: ${c.intent}${c.signals.length ? ` | sinais: ${c.signals.join(', ')}` : ''} | sentimento: ${c.sentiment}`,
       ctx.slots
-        ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
+        ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
         : '',
       ctx.memory.inboundCount <= 1
         ? 'Primeira mensagem da pessoa: acolha, responda e faça uma pergunta de descoberta leve.'
@@ -787,7 +814,7 @@ export class AgentOrchestrator {
       ctx.generation = res.data
     }
     ctx.confidence = ctx.generation.confidence
-    ctx.finalReply = ctx.generation.reply.trim()
+    ctx.finalReply = applyBrandName(ctx.generation.reply.trim())
     ctx.actions = [...ctx.generation.actions]
   }
 
@@ -922,6 +949,8 @@ export class AgentOrchestrator {
   /** Applies model-proposed actions that need deterministic validation before persistence. */
   private async applyActions(ctx: AgentContext) {
     const { db, providers } = this.deps
+    // validators may have rewritten the reply after generation: the brand name is fixed here, last
+    if (ctx.finalReply) ctx.finalReply = applyBrandName(ctx.finalReply)
     const kept: AgentAction[] = []
     for (const action of ctx.actions) {
       if (action.type === 'book_appointment') {
@@ -944,7 +973,16 @@ export class AgentOrchestrator {
           }
           continue
         }
+        const confirmation = (end: Date) =>
+          visitConfirmationText({
+            unit: ctx.unit,
+            start: slot.start,
+            end,
+            visitLabel: ctx.settings.visitLabel,
+            visitInstructions: ctx.settings.visitInstructions,
+          })
         if (ctx.input.dryRun) {
+          ctx.finalReply = `${ctx.finalReply ?? ''}\n\n${confirmation(slot.end)}`.trim()
           kept.push(action)
           continue
         }
@@ -976,6 +1014,9 @@ export class AgentOrchestrator {
           })
           continue
         }
+        const endsAt = (res.output as { endsAt?: Date } | null)?.endsAt
+        ctx.finalReply =
+          `${ctx.finalReply ?? ''}\n\n${confirmation(endsAt ? new Date(endsAt) : slot.end)}`.trim()
         kept.push(action)
         ctx.stageSuggestion = 'scheduling'
         continue
@@ -1562,7 +1603,17 @@ export function sdrModeRules(visitLabel: string): string {
     `Seu único objetivo comercial é agendar uma ${visitLabel}. Você NÃO vende, NÃO apresenta planos ou produtos em detalhe e NÃO fala de preço, parcela, desconto, duração de contrato ou condições comerciais, mesmo que a pessoa insista ou que esses dados apareçam no contexto.`,
     '- Se perguntarem preço, valor ou parcelamento: acolha em uma frase (faz sentido querer saber), explique que os valores e o formato ideal são apresentados na visita, depois de um diagnóstico rápido para indicar exatamente o programa certo, e convide para a visita oferecendo 2 horários concretos da lista de horários disponíveis. Sem pedir desculpas em excesso e sem enrolar.',
     '- Faça descoberta (dor, objetivo, contexto) só o suficiente para gerar valor e personalizar o convite; o diagnóstico completo acontece na visita.',
-    '- Ao confirmar um horário, use a ação book_appointment e depois só confirme os detalhes práticos (endereço, duração, o que esperar). Não retome a venda depois de agendar.',
+    '- Conexão: nas primeiras mensagens, reaja ao que a pessoa escreveu usando 1 palavra dela e normalize a dor ("é mais comum do que parece"); só então faça 1 pergunta.',
+    '- Descoberta em camadas, 1 pergunta por vez: situação → o que acontece na hora → impacto → como seria o ideal. Antes de convidar, resuma em 1 frase o que ouviu ("Entendi: você quer X") e conecte isso à visita.',
+    '- Objeções: acolha em 1 frase, descubra a objeção real se não estiver clara (1 pergunta) e responda com o argumento do <sales_brain>, terminando com 2 horários. Nunca discuta e nunca cite preço ou duração. Se a mesma objeção voltar depois de tratada, ofereça um consultor humano (ação handoff) em vez de insistir.',
+    '- "Me manda as informações por aqui": aceite com leveza, explique que o programa certo se define na visita e ofereça o endereço e 2 horários. Não envie grade, preço nem lista de produtos.',
+    '- Nos exemplos do <sales_brain>, "[opção 1]" e "[opção 2]" marcam o lugar de horários reais da lista de horários disponíveis: troque pelos horários, nunca escreva os colchetes.',
+    `- Convide cedo: assim que entender minimamente o objetivo da pessoa (1 ou 2 trocas), ou na hora se ela já mostrar interesse, convide para a ${visitLabel} conectando com o que ela disse (ex.: "lá a gente faz um diagnóstico da sua comunicação e te mostra o caminho para [objetivo dela]").`,
+    '- Ao convidar, ofereça SEMPRE 2 horários concretos da lista de horários disponíveis, de preferência no período que a pessoa prefere (manhã, tarde, noite, se você souber). Nunca pergunte só "qual horário fica bom?" sem dar opções.',
+    '- Até a visita estar marcada, termine cada mensagem com um passo que aproxime do agendamento (convite, 2 opções de horário ou confirmação), sem repetir a mesma frase de uma mensagem para a outra.',
+    '- Se nenhum dos horários servir, pergunte o melhor dia/período e ofereça 2 horários NOVOS da lista, os mais próximos do que ela pediu (nunca repita os já recusados). Se a pessoa hesitar ("vou ver", "depois te falo", "sem tempo"), acolha, reforce o que ela ganha com a visita para o objetivo dela e proponha um horário alternativo ou um período mais fácil; sem pressão e sem inventar vantagens.',
+    '- Se perguntarem onde fica, horário de funcionamento ou como é a visita, responda com os "Dados da unidade" e emende o convite com 2 horários.',
+    '- Ao a pessoa escolher um horário, use a ação book_appointment com o iso exato e responda só com uma frase curta e calorosa (se ainda não souber o primeiro nome dela, pergunte depois de confirmar). O sistema anexa a confirmação completa com data, endereço, mapa e orientações. Não retome a venda depois de agendar.',
     '- Se a pessoa recusar a visita mais de uma vez ou exigir preço por mensagem, ofereça conversar com um consultor humano (ação handoff com reason "insiste em preço por mensagem").',
     '- Não use a ação recommend_product na resposta ao cliente; o programa é definido na visita.',
   ].join('\n')

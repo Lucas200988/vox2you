@@ -16,6 +16,7 @@ const FILTERS = [
   { key: 'ai', label: 'IA' },
   { key: 'human', label: 'Humano' },
   { key: 'mine', label: 'Minhas' },
+  { key: 'non_commercial', label: 'Não comercial' },
 ] as const
 
 export function ConversationList({
@@ -33,6 +34,7 @@ export function ConversationList({
     if (unitId) p.set('unitId', unitId)
     if (filter === 'ai' || filter === 'human') p.set('mode', filter)
     if (filter === 'mine' && me?.user) p.set('assigneeId', me.user.id)
+    if (filter === 'non_commercial') p.set('category', 'non_commercial')
     if (q.trim()) p.set('q', q.trim())
     return `conversations/?${p.toString()}`
   }, [unitId, filter, q, me])
@@ -52,7 +54,7 @@ export function ConversationList({
             className="h-9 w-full rounded-lg border bg-slate-50 pl-8 pr-3 text-sm outline-none focus:border-brand-500 focus:bg-white"
           />
         </div>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <button
               key={f.key}

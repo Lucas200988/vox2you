@@ -14,6 +14,7 @@ import { isSessionWindowOpen } from '../window/policy.js'
 import { runGuardrails } from '../agent/guardrails.js'
 import type { RealtimePublisher } from '../jobs/types.js'
 import { createTask } from '../crm/task-service.js'
+import { applyBrandName } from '../agent/visit-info.js'
 
 const FollowUpReply = z.object({ reply: z.string().min(5).max(600) })
 
@@ -162,7 +163,7 @@ export class FollowUpExecutor {
     const msg = await outbound.send(
       ctx,
       conversation.id,
-      { text: guard.rewrittenReply ?? res.data.reply },
+      { text: applyBrandName(guard.rewrittenReply ?? res.data.reply) },
       'agent',
     )
     await db.followUp.update({

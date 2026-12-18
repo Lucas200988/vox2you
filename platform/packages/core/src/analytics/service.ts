@@ -15,10 +15,12 @@ export class AnalyticsService {
   async dashboard(ctx: TenantContext, range: DashboardRange) {
     const tenantId = ctx.tenantId
     const unitFilter = range.unitId ? sql`AND unit_id = ${range.unitId}::uuid` : sql``
+    // archived = contact marked non-commercial in the CRM (CV, personal, internal…): not a sales lead
     const leadWhere = {
       tenantId,
       ...(range.unitId ? { unitId: range.unitId } : {}),
       createdAt: { gte: range.from, lte: range.to },
+      status: { not: 'archived' },
     }
 
     const [
@@ -82,12 +84,12 @@ export class AnalyticsService {
       }),
       this.db.$queryRaw<Array<{ source: string | null; count: number }>>(sql`
         SELECT c.source, COUNT(*)::int AS count FROM leads l JOIN contacts c ON c.id = l.contact_id
-        WHERE l.tenant_id = ${tenantId}::uuid AND l.created_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND l.unit_id = ${range.unitId}::uuid` : sql``}
+        WHERE l.tenant_id = ${tenantId}::uuid AND l.status <> 'archived' AND l.created_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND l.unit_id = ${range.unitId}::uuid` : sql``}
         GROUP BY c.source ORDER BY count DESC LIMIT 10`),
       this.db.$queryRaw<Array<{ product: string | null; leads: number; won: number }>>(sql`
         SELECT p.name AS product, COUNT(*)::int AS leads, COUNT(*) FILTER (WHERE l.status = 'won')::int AS won
         FROM leads l LEFT JOIN products p ON p.id = COALESCE(l.interest_product_id, l.recommended_product_id)
-        WHERE l.tenant_id = ${tenantId}::uuid AND l.created_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND l.unit_id = ${range.unitId}::uuid` : sql``}
+        WHERE l.tenant_id = ${tenantId}::uuid AND l.status <> 'archived' AND l.created_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND l.unit_id = ${range.unitId}::uuid` : sql``}
         GROUP BY p.name ORDER BY leads DESC LIMIT 10`),
       this.db.$queryRaw<
         Array<{ total: number; ai_only: number; human: number; avg_messages: number }>
@@ -161,7 +163,7 @@ export class AnalyticsService {
       >(sql`
         WITH l AS (
           SELECT id, created_at, qualified_at FROM leads
-          WHERE tenant_id = ${tenantId}::uuid AND created_at BETWEEN ${range.from} AND ${range.to} ${unitFilter}
+          WHERE tenant_id = ${tenantId}::uuid AND status <> 'archived' AND created_at BETWEEN ${range.from} AND ${range.to} ${unitFilter}
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (l.qualified_at - l.created_at)) / 3600) FILTER (WHERE l.qualified_at IS NOT NULL)::float AS median_hours_to_qualify,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.first_appt - l.created_at)) / 3600) FILTER (WHERE a.first_appt IS NOT NULL)::float AS median_hours_to_visit,
