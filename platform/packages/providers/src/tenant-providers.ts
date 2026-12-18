@@ -22,6 +22,28 @@ export interface TenantProviderResolverOptions {
 }
 
 /**
+ * The environment a tenant's providers are built from: its CRM credentials layered over `.env`.
+ *
+ * An account whose only AI key in the CRM is OpenAI's has no other model, so OpenAI also drives the
+ * agent — otherwise the `LLM_PROVIDER=mock` a fresh server's bootstrap writes to `.env` would keep
+ * the agent on the simulator. A working Anthropic setup (in the CRM or in `.env`) stays primary.
+ */
+export function tenantProviderEnv(
+  baseEnv: ProviderEnv,
+  overrides: Record<string, string>,
+): ProviderEnv {
+  const env: ProviderEnv = { ...baseEnv, ...overrides }
+  if (!overrides['LLM_PROVIDER'] && overrides['OPENAI_API_KEY']) {
+    const baseLlm = baseEnv.LLM_PROVIDER ?? (baseEnv.ANTHROPIC_API_KEY ? 'anthropic' : 'mock')
+    const baseHasModel =
+      (baseLlm === 'anthropic' && !!baseEnv.ANTHROPIC_API_KEY) ||
+      (baseLlm === 'openai' && !!baseEnv.OPENAI_API_KEY)
+    if (!baseHasModel) env.LLM_PROVIDER = 'openai'
+  }
+  return env
+}
+
+/**
  * Builds and caches a provider set per tenant from CRM-managed credentials layered over `.env`.
  * Credentials never leave the process: the cache key is a hash-free JSON string kept in memory only.
  */
@@ -53,7 +75,7 @@ export class TenantProviderResolver {
       return hit
     }
     const built = Object.keys(overrides).length
-      ? createProvidersFromEnv({ ...this.opts.baseEnv, ...overrides }, this.opts.logger)
+      ? createProvidersFromEnv(tenantProviderEnv(this.opts.baseEnv, overrides), this.opts.logger)
       : this.opts.base
     const entry: CacheEntry = { ...built, overridesKey, expires: now + this.ttl }
     this.cache.set(tenantId, entry)

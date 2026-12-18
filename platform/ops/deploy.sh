@@ -42,6 +42,13 @@ fi
 echo "▶ starting (api runs prisma migrate deploy on boot)"
 "${COMPOSE[@]}" up -d --remove-orphans
 
+# Caddy reads ops/Caddyfile through a file bind mount, which keeps pointing at the old file after
+# rsync replaces it: recreate it only when the config it runs differs from the synced one.
+if ! "${COMPOSE[@]}" exec -T caddy cat /etc/caddy/Caddyfile 2>/dev/null | cmp -s - ops/Caddyfile; then
+  echo "▶ Caddyfile changed: recreating caddy"
+  "${COMPOSE[@]}" up -d --force-recreate --no-deps caddy
+fi
+
 echo "▶ waiting for API readiness"
 for i in $(seq 1 40); do
   if "${COMPOSE[@]}" exec -T api wget -qO- http://127.0.0.1:4000/ready >/tmp/vox-ready.json 2>/dev/null; then
