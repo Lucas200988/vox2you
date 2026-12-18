@@ -9,6 +9,7 @@ import {
 } from '@vox/core'
 import {
   createProvidersFromEnv,
+  tenantProviderEnv,
   TenantProviderResolver,
   tenantAwareProviders,
 } from '@vox/providers'
@@ -105,7 +106,7 @@ async function main() {
       const overrides = await integrations.envOverrides(tenant.id)
       const names = Object.keys(overrides)
       console.log(`  Overrides aplicados: ${names.length ? names.join(', ') : '(nenhum)'}`)
-      const effective = createProvidersFromEnv({ ...env, ...overrides }, logger)
+      const effective = createProvidersFromEnv(tenantProviderEnv(env, overrides), logger)
       console.log('  Provedores efetivos desta conta:', JSON.stringify(effective.status))
       if (effective.status.llm === 'mock')
         console.log(

@@ -70,11 +70,11 @@ export const INTEGRATION_KINDS: IntegrationKindDef[] = [
   },
   {
     kind: 'openai',
-    label: 'OpenAI (embeddings + áudio)',
+    label: 'OpenAI (agente, embeddings + áudio)',
     group: 'ia',
     scope: 'tenant',
     description:
-      'Embeddings da base de conhecimento e transcrição de áudios (Whisper). Também serve de fallback do LLM.',
+      'Embeddings da base de conhecimento e transcrição de áudios (Whisper). Sem chave da Anthropic, é também o modelo do agente; com ela, serve de fallback.',
     docsUrl: 'https://platform.openai.com/api-keys',
     fields: [
       { key: 'apiKey', label: 'API key', secret: true, required: true, placeholder: 'sk-…' },
