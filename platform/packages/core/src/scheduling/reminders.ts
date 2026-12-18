@@ -11,9 +11,9 @@ import { systemContext } from '../tenant/context.js'
 import { isSessionWindowOpen } from '../window/policy.js'
 import { AppointmentService } from './appointment-service.js'
 import { createTask } from '../crm/task-service.js'
-import { unitDisplayName } from '../agent/visit-info.js'
+import { mapsLink, unitDisplayName } from '../agent/visit-info.js'
 
-export type ReminderKind = '24h' | '2h'
+export type ReminderKind = '24h' | '1h'
 export interface ReminderOutcome {
   appointmentId: string
   kind: ReminderKind
@@ -29,7 +29,7 @@ const TEMPLATE_NAMES = ['visit_reminder', 'lembrete_visita', 'lembrete_de_visita
 
 /**
  * Visit reminders and outcomes, run by the worker scheduler:
- *  - 24h and 2h before a visit: message when the WhatsApp window is open, an approved template
+ *  - 24h and 1h before a visit: message when the WhatsApp window is open, an approved template
  *    otherwise, and a call task for the consultant when neither is possible. Never twice.
  *  - 2h after the end without an outcome: task asking the consultant to record attendance.
  *  - 24h after the end still without an outcome: marked no-show and a gentle follow-up is planned.
@@ -47,7 +47,8 @@ export class VisitReminderService {
     const out: ReminderOutcome[] = []
     const windows: Array<{ kind: ReminderKind; minMs: number; maxMs: number }> = [
       { kind: '24h', minMs: 20 * 36e5, maxMs: 25 * 36e5 },
-      { kind: '2h', minMs: 45 * 60e3, maxMs: 2.5 * 36e5 },
+      // the worker runs every 10 min: in practice ~1h before; a visit booked late still gets it
+      { kind: '1h', minMs: 30 * 60e3, maxMs: 75 * 60e3 },
     ]
     for (const w of windows) {
       const due = await this.db.appointment.findMany({
@@ -78,16 +79,20 @@ export class VisitReminderService {
     const ctx = systemContext(appt.tenantId, 'system:reminders')
     const tz = appt.timezone || appt.unit.timezone
     const when = formatInZone(appt.startsAt, tz, "EEEE, dd/MM 'às' HH:mm")
-    const time = formatInZone(appt.startsAt, tz, 'HH:mm')
     const first = appt.contact.name?.trim().split(/\s+/)[0] ?? ''
     const settings = await loadAgentSettings(this.db, appt.unitId, this.providers.models)
     const address = appt.unit.address ? ` Endereço: ${appt.unit.address}.` : ''
-    const phone = appt.unit.phone ? ` Qualquer imprevisto, fale conosco: ${appt.unit.phone}.` : ''
+    const maps = mapsLink(appt.unit)
     const greeting = first ? `${first}, ` : ''
     const text =
       kind === '24h'
         ? `${greeting}passando para lembrar da sua ${settings.visitLabel} na ${unitDisplayName(appt.unit.name)}: ${when}.${address} Posso confirmar sua presença? Se precisar remarcar, é só me dizer por aqui.`
-        : `${greeting}sua visita na ${unitDisplayName(appt.unit.name)} é hoje às ${time}.${address} Te esperamos!${phone}`
+        : [
+            `${greeting}lembrete: ${when} temos sua ${settings.visitLabel} na ${unitDisplayName(appt.unit.name)}. Estarei te esperando! 😊`,
+            ...(appt.unit.address ? [`📍 ${appt.unit.address}`] : []),
+            ...(maps ? [`🗺️ Como chegar: ${maps}`] : []),
+            ...(appt.unit.phone ? [`📞 Qualquer imprevisto: ${appt.unit.phone}`] : []),
+          ].join('\n')
 
     const conversation = await this.db.conversation.findFirst({
       where: {
@@ -136,7 +141,7 @@ export class VisitReminderService {
           description:
             'A janela de 24h do WhatsApp está fechada e não há template aprovado para lembrete.',
           kind: 'call',
-          priority: kind === '2h' ? 'urgent' : 'high',
+          priority: kind === '1h' ? 'urgent' : 'high',
           dueAt: appt.startsAt,
           createdBy: 'system:reminders',
         },

@@ -63,6 +63,10 @@ describe.skipIf(!RUN)('SDR mode: qualify → book the visit, never quote', () =>
 
   it('books the visit when the customer confirms a proposed slot and moves the lead to scheduling', async () => {
     const phone = randomPhone()
+    await env.db.unit.update({
+      where: { id: env.seed.unitId },
+      data: { latitude: -15.598912, longitude: -56.094876 },
+    })
     const first = await inbound(env, phone, 'Quero visitar a escola pra conhecer')
     expect(first.run?.decision).toBe('reply')
     expect(first.run?.reply).toMatch(/reservar|visita|unidade/i)
@@ -76,6 +80,10 @@ describe.skipIf(!RUN)('SDR mode: qualify → book the visit, never quote', () =>
     expect(second.run?.reply).toMatch(/📍 VOX /)
     expect(second.run?.reply).not.toMatch(/VOX2you/i)
     expect(second.run?.reply).toMatch(/remarcar/)
+    // and the unit's pin follows as a native WhatsApp location
+    const pin = env.messaging.sent.filter((m) => m.to.endsWith(phone.slice(-8))).at(-1)
+    expect(pin?.kind).toBe('location')
+    expect(pin?.payload).toMatchObject({ latitude: -15.598912, longitude: -56.094876 })
     const lead = await env.db.lead.findUnique({
       where: { id: second.leadId },
       include: { stage: true },

@@ -14,6 +14,8 @@ interface Unit {
   city: string | null
   state: string | null
   address: string | null
+  latitude: number | null
+  longitude: number | null
   phone: string | null
   email: string | null
   status: string
@@ -40,9 +42,17 @@ export function UnitTab() {
   const { data } = useApi<{ items: Unit[] }>('units')
   const unit = data?.items.find((u) => u.id === unitId)
   const [form, setForm] = useState<Partial<Unit> | null>(null)
+  const [location, setLocation] = useState('')
   const toast = useToast()
   useEffect(() => {
-    if (unit) setForm(unit)
+    if (unit) {
+      setForm(unit)
+      setLocation(
+        unit.latitude != null && unit.longitude != null
+          ? `${unit.latitude}, ${unit.longitude}`
+          : '',
+      )
+    }
   }, [unit])
   if (!unit || !form) return <p className="text-sm text-muted">Carregando…</p>
   const set = (k: keyof Unit, v: string) => setForm({ ...form, [k]: v })
@@ -84,6 +94,18 @@ export function UnitTab() {
               />
             </Field>
           </div>
+          <div className="md:col-span-2">
+            <Field
+              label="Localização no mapa"
+              hint="Enviada como pin do WhatsApp junto com a confirmação do agendamento. No Google Maps, toque e segure no local da unidade e copie os números (ex.: -15.5989, -56.0949), ou cole o link completo do Maps."
+            >
+              <Input
+                value={location}
+                placeholder="-15.5989, -56.0949"
+                onChange={(e) => setLocation(e.target.value)}
+              />
+            </Field>
+          </div>
           <Field label="Telefone de contato da unidade">
             <Input
               value={form.phone ?? ''}
@@ -105,6 +127,7 @@ export function UnitTab() {
                   city: form.city || null,
                   state: form.state || null,
                   address: form.address || null,
+                  location: location.trim() || null,
                   phone: form.phone || null,
                   email: form.email || null,
                 })

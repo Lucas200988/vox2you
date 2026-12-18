@@ -69,6 +69,14 @@ export interface OutboundText {
   replyToProviderMessageId?: string
 }
 
+export interface OutboundLocation {
+  to: string
+  latitude: number
+  longitude: number
+  name?: string
+  address?: string
+}
+
 export interface OutboundTemplate {
   to: string
   templateName: string
@@ -134,6 +142,8 @@ export interface MessagingProvider {
   sendTemplate(msg: OutboundTemplate): Promise<SendResult>
   sendMedia(msg: OutboundMedia): Promise<SendResult>
   sendInteractive(msg: OutboundInteractive): Promise<SendResult>
+  /** Native map pin; providers without it are skipped (the text already carries a Maps link). */
+  sendLocation?(msg: OutboundLocation): Promise<SendResult>
   markRead(providerMessageId: string): Promise<void>
   downloadMedia(providerMediaId: string): Promise<DownloadedMedia>
   listTemplates(): Promise<ProviderTemplate[]>

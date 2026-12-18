@@ -68,6 +68,32 @@ describe.skipIf(!RUN)('visit reminders and outcomes', () => {
     expect(row?.reminder24hSentAt).toBeTruthy()
   })
 
+  it('sends the 1h reminder with day, time, "estarei te esperando" and the route', async () => {
+    const { phone, contactId, leadId } = await leadWithConversation('Davi Uma Hora')
+    await env.db.unit.update({
+      where: { id: env.seed.unitId },
+      data: { address: 'Av. Teste, 100 - Centro' },
+    })
+    const appt = await appointments.create(systemContext(env.seed.tenantId), {
+      unitId: env.seed.unitId,
+      contactId,
+      leadId,
+      title: 'Visita',
+      startsAt: new Date(Date.now() + 60 * 60e3),
+      requireAvailability: false,
+    })
+    const res = await service.sendDueReminders()
+    expect(res.find((r) => r.appointmentId === appt.id)).toMatchObject({ kind: '1h', via: 'text' })
+    const text = (sentTo(phone).at(-1)!.payload as { text?: string }).text ?? ''
+    expect(text).toContain('Davi')
+    expect(text).toMatch(/\d{2}\/\d{2} às \d{2}:\d{2}/)
+    expect(text).toContain('Estarei te esperando')
+    expect(text).toContain('google.com/maps')
+    expect(text).not.toMatch(/VOX2you/i)
+    const row = await env.db.appointment.findUnique({ where: { id: appt.id } })
+    expect(row?.reminder2hSentAt).toBeTruthy()
+  })
+
   it('uses the approved template when the window is closed, and a consultant task when there is none', async () => {
     const closeWindow = (conversationId: string) =>
       env.db.conversation.update({
@@ -75,7 +101,7 @@ describe.skipIf(!RUN)('visit reminders and outcomes', () => {
         data: { lastInboundAt: new Date(Date.now() - 30 * 36e5) },
       })
     const ctx = systemContext(env.seed.tenantId)
-    const startsAt = new Date(Date.now() + 90 * 60e3)
+    const startsAt = new Date(Date.now() + 60 * 60e3)
 
     // 1) window closed + approved template (seeded as lembrete_visita) → template
     const a = await leadWithConversation('Caio Template')
@@ -91,7 +117,7 @@ describe.skipIf(!RUN)('visit reminders and outcomes', () => {
     let before = sentTo(a.phone).length
     let res = await service.sendDueReminders()
     expect(res.find((r) => r.appointmentId === apptA.id)).toMatchObject({
-      kind: '2h',
+      kind: '1h',
       via: 'template',
     })
     expect(sentTo(a.phone).length).toBe(before + 1)
@@ -116,7 +142,7 @@ describe.skipIf(!RUN)('visit reminders and outcomes', () => {
       before = sentTo(b.phone).length
       res = await service.sendDueReminders()
       expect(res.find((r) => r.appointmentId === apptB.id)).toMatchObject({
-        kind: '2h',
+        kind: '1h',
         via: 'task',
       })
       expect(sentTo(b.phone).length).toBe(before)

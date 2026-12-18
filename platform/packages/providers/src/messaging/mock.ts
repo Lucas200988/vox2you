@@ -1,11 +1,11 @@
 import { createHmac } from 'node:crypto'
-import type { DownloadedMedia, InboundEvent, MessagingProvider, OutboundInteractive, OutboundMedia, OutboundTemplate, OutboundText, ProviderTemplate, SendResult } from '@vox/core'
+import type { DownloadedMedia, InboundEvent, MessagingProvider, OutboundInteractive, OutboundLocation, OutboundMedia, OutboundTemplate, OutboundText, ProviderTemplate, SendResult } from '@vox/core'
 import { newId } from '@vox/shared'
 import { MetaCloudApiProvider } from './meta-cloud.js'
 
 export interface MockSent {
   id: string
-  kind: 'text' | 'template' | 'media' | 'interactive'
+  kind: 'text' | 'template' | 'media' | 'interactive' | 'location'
   to: string
   payload: unknown
   at: Date
@@ -69,6 +69,9 @@ export class MockMessagingProvider implements MessagingProvider {
   }
   async sendInteractive(msg: OutboundInteractive): Promise<SendResult> {
     return this.record('interactive', msg.to, msg)
+  }
+  async sendLocation(msg: OutboundLocation): Promise<SendResult> {
+    return this.record('location', msg.to, msg)
   }
   async markRead(): Promise<void> {}
   async downloadMedia(providerMediaId: string): Promise<DownloadedMedia> {

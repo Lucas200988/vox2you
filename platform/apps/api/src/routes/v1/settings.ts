@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import type { Prisma } from '@vox/db'
-import { AgentSettingsInputSchema, ROLES } from '@vox/shared'
+import { AgentSettingsInputSchema, ROLES, parseCoordinates } from '@vox/shared'
 import { checkIntegration } from '@vox/providers'
 import {
   DEFAULT_SCORING_WEIGHTS,
@@ -46,11 +46,13 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         params: z.object({ id: z.string().uuid() }),
         body: z.object({
           name: z.string().optional(),
-          city: z.string().optional(),
-          state: z.string().optional(),
-          address: z.string().optional(),
-          phone: z.string().optional(),
-          email: z.string().optional(),
+          city: z.string().nullable().optional(),
+          state: z.string().nullable().optional(),
+          address: z.string().nullable().optional(),
+          /** "lat, long" or a Google Maps link with the coordinates; empty clears the pin */
+          location: z.string().max(2000).nullable().optional(),
+          phone: z.string().nullable().optional(),
+          email: z.string().nullable().optional(),
           timezone: z.string().optional(),
         }),
       },
@@ -60,7 +62,20 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const id = (req.params as { id: string }).id
       const unit = await db.unit.findFirst({ where: { id, tenantId: req.auth!.tenantId } })
       if (!unit) throw new NotFoundError('Unit', id)
-      return db.unit.update({ where: { id }, data: req.body as Prisma.UnitUpdateInput })
+      const { location, ...rest } = req.body as {
+        location?: string | null
+      } & Prisma.UnitUpdateInput
+      const data: Prisma.UnitUpdateInput = { ...rest }
+      if (location !== undefined) {
+        const coords = parseCoordinates(location)
+        if (location?.trim() && !coords)
+          throw new ValidationError(
+            'Localização inválida: use "latitude, longitude" (ex.: -15.5989, -56.0949) ou um link do Google Maps com as coordenadas',
+          )
+        data.latitude = coords?.latitude ?? null
+        data.longitude = coords?.longitude ?? null
+      }
+      return db.unit.update({ where: { id }, data })
     },
   )
 
