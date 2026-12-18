@@ -14,6 +14,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${1:-}" == "--yes" ]] || { echo "usage: $0 --yes   (apaga as conversas e os leads; faz backup antes)" >&2; exit 2; }
+[[ -f .env ]] || { echo ".env not found" >&2; exit 1; }
+# Same as deploy.sh: bash reads .env (inline "# ..." comments are dropped) and the exported values
+# win over compose's own .env parsing, which would keep such a comment as the value.
+set -a; . ./.env; set +a
 COMPOSE=(docker compose -f docker-compose.prod.yml)
 
 TABLES=(

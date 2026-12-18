@@ -39,4 +39,4 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd /opt/vox2you/platform && sudo bash ops/reset-crm-data.sh --yes"
+            "cd /opt/vox2you/platform && sudo bash -c 'set -a; . ./.env; set +a; bash ops/reset-crm-data.sh --yes'"
