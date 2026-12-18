@@ -119,6 +119,8 @@ export interface AgentContext {
     address: string | null
     phone: string | null
     timezone: string
+    /** Length of a visit on the unit's default calendar (minutes) */
+    visitDurationMin: number | null
   }
   salesBrain: SalesBrain
   salesBrainVersion: number

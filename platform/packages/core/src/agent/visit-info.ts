@@ -19,6 +19,21 @@ export interface BusinessHoursRule {
 
 const WEEKDAYS = ['', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom']
 
+/** How the school is named in every message a lead receives. */
+export const BRAND_NAME = 'VOX'
+const LONG_BRAND = /\bVOX\s?2\s?YOU\b/gi
+
+/** "VOX2you" → "VOX" in text that goes to a lead (the model sometimes writes the long name). */
+export function applyBrandName(text: string): string {
+  return text.replace(LONG_BRAND, BRAND_NAME)
+}
+
+/** "VOX Cuiabá", whether the unit is registered as "Cuiabá" or "VOX2you Cuiabá". */
+export function unitDisplayName(name: string): string {
+  const short = applyBrandName(name).trim()
+  return /^VOX\b/i.test(short) ? short : `${BRAND_NAME} ${short}`
+}
+
 function fullAddress(unit: VisitUnit): string | null {
   if (!unit.address?.trim()) return null
   const address = unit.address.trim()
@@ -81,18 +96,24 @@ export function renderUnitInfo(
     businessHours: BusinessHoursRule[]
     visitInstructions: string | null
     visitLabel: string
+    /** The calendar's slot length: the only visit duration the agent may quote */
+    visitDurationMin?: number | null
   },
 ): string {
   const address = fullAddress(unit)
   const hours = renderBusinessHours(opts.businessHours)
   const lines = [
     '## Dados da unidade (fonte autorizada: use quando perguntarem e para convidar)',
-    `Unidade: VOX2you ${unit.name}`,
+    `Unidade: ${unitDisplayName(unit.name)}`,
+    `Nas mensagens, chame a escola só de "${BRAND_NAME}" (nunca escreva "VOX2you").`,
     address
       ? `Endereço: ${address}`
       : 'Endereço: não cadastrado (não invente; diga que envia na confirmação)',
     unit.phone ? `Telefone: ${unit.phone}` : '',
     hours ? `Horário de funcionamento: ${hours}` : '',
+    opts.visitDurationMin
+      ? `Duração da ${opts.visitLabel}: cerca de ${opts.visitDurationMin} minutos (é a única duração que você pode citar; nunca diga outra)`
+      : 'Duração da visita: não informada (não cite duração)',
     opts.visitInstructions?.trim()
       ? `Sobre a ${opts.visitLabel}: ${opts.visitInstructions.trim()}`
       : '',
@@ -119,7 +140,7 @@ export function visitConfirmationText(input: {
   return [
     `✅ Agendamento confirmado: ${input.visitLabel}`,
     `📅 ${when}`,
-    `📍 VOX2you ${unit.name}${address ? ` — ${address}` : ''}`,
+    `📍 ${unitDisplayName(unit.name)}${address ? ` — ${address}` : ''}`,
     maps ? `🗺️ Como chegar: ${maps}` : '',
     minutes > 0 ? `⏱️ Duração: cerca de ${minutes} min` : '',
     input.visitInstructions?.trim() ? `ℹ️ ${input.visitInstructions.trim()}` : '',

@@ -82,9 +82,19 @@ function AgentTab() {
   const { data } = useApi<{ resolved: AgentSettings; defaults: Record<string, string> }>(key)
   const [s, setS] = useState<AgentSettings | null>(null)
   const toast = useToast()
+  // The visit length is the default calendar's slot: the agent quotes it and bookings use it
+  const calKey = unitId ? `calendars?unitId=${unitId}` : null
+  const { data: cals } = useApi<{
+    items: Array<{ id: string; isDefault: boolean; slotDurationMin: number }>
+  }>(calKey)
+  const calendar = cals?.items.find((c) => c.isDefault) ?? cals?.items[0] ?? null
+  const [visitMin, setVisitMin] = useState<number | null>(null)
   useEffect(() => {
     if (data && !s) setS(data.resolved)
   }, [data, s])
+  useEffect(() => {
+    if (calendar && visitMin === null) setVisitMin(calendar.slotDurationMin)
+  }, [calendar, visitMin])
   if (!s) return <p className="text-sm text-muted">Carregando…</p>
   const rules = s.handoffRules as Record<string, boolean | number | string[] | null>
   const setRule = (k: string, v: unknown) =>
@@ -129,6 +139,20 @@ function AgentTab() {
             <Input
               value={s.visitLabel}
               onChange={(e) => setS({ ...s, visitLabel: e.target.value })}
+            />
+          </Field>
+          <Field
+            label="Duração da visita (minutos)"
+            hint="Tamanho de cada horário na agenda. A GABI cita só essa duração e a confirmação do agendamento mostra o mesmo valor."
+          >
+            <Input
+              type="number"
+              min={15}
+              max={240}
+              step={5}
+              disabled={!calendar}
+              value={visitMin ?? ''}
+              onChange={(e) => setVisitMin(Number(e.target.value))}
             />
           </Field>
           <div className="md:col-span-2">
@@ -296,6 +320,10 @@ function AgentTab() {
               outOfHoursMessage: s.outOfHoursMessage,
               businessHours: { rules: s.businessHours },
             })
+            if (calendar && visitMin && visitMin !== calendar.slotDurationMin) {
+              await api.put(`calendars/${calendar.id}`, { slotDurationMin: visitMin })
+              await mutate(calKey)
+            }
             await mutate(key)
             toast.show('Configurações salvas')
           } catch (e) {

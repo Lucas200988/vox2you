@@ -79,7 +79,7 @@ export async function loadAgentSettings(
   return {
     unitId,
     enabled: row?.enabled ?? true,
-    agentName: row?.agentName ?? 'Consultor VOX2you',
+    agentName: row?.agentName ?? 'Consultor VOX',
     salesMode: extra.salesMode === 'closer' ? 'closer' : 'sdr',
     visitLabel: extra.visitLabel?.trim() || DEFAULT_VISIT_LABEL,
     visitInstructions: extra.visitInstructions?.trim() || null,

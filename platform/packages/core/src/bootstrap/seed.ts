@@ -151,7 +151,7 @@ export async function seedVox2you(db: Db, opts: SeedOptions): Promise<SeedResult
         provider: 'internal',
         timezone: unit.timezone,
         isDefault: true,
-        slotDurationMin: 60,
+        slotDurationMin: 20,
         availabilityRules: [1, 2, 3, 4, 5].map((weekday) => ({
           weekday,
           start: '09:00',

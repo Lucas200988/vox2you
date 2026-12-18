@@ -11,6 +11,7 @@ import { systemContext } from '../tenant/context.js'
 import { isSessionWindowOpen } from '../window/policy.js'
 import { AppointmentService } from './appointment-service.js'
 import { createTask } from '../crm/task-service.js'
+import { unitDisplayName } from '../agent/visit-info.js'
 
 export type ReminderKind = '24h' | '2h'
 export interface ReminderOutcome {
@@ -85,8 +86,8 @@ export class VisitReminderService {
     const greeting = first ? `${first}, ` : ''
     const text =
       kind === '24h'
-        ? `${greeting}passando para lembrar da sua ${settings.visitLabel} na VOX2you ${appt.unit.name}: ${when}.${address} Posso confirmar sua presença? Se precisar remarcar, é só me dizer por aqui.`
-        : `${greeting}sua visita na VOX2you ${appt.unit.name} é hoje às ${time}.${address} Te esperamos!${phone}`
+        ? `${greeting}passando para lembrar da sua ${settings.visitLabel} na ${unitDisplayName(appt.unit.name)}: ${when}.${address} Posso confirmar sua presença? Se precisar remarcar, é só me dizer por aqui.`
+        : `${greeting}sua visita na ${unitDisplayName(appt.unit.name)} é hoje às ${time}.${address} Te esperamos!${phone}`
 
     const conversation = await this.db.conversation.findFirst({
       where: {

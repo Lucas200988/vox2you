@@ -73,7 +73,8 @@ describe.skipIf(!RUN)('SDR mode: qualify → book the visit, never quote', () =>
     // the reply carries the full, deterministic confirmation: date, unit, how to get there, rescheduling
     expect(second.run?.reply).toMatch(/Agendamento confirmado/)
     expect(second.run?.reply).toMatch(/📅/)
-    expect(second.run?.reply).toMatch(/VOX2you/)
+    expect(second.run?.reply).toMatch(/📍 VOX /)
+    expect(second.run?.reply).not.toMatch(/VOX2you/i)
     expect(second.run?.reply).toMatch(/remarcar/)
     const lead = await env.db.lead.findUnique({
       where: { id: second.leadId },

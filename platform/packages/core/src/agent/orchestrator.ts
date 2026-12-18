@@ -43,7 +43,7 @@ import { loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
 import { isSessionWindowOpen } from '../window/policy.js'
 import { createTask } from '../crm/task-service.js'
-import { renderUnitInfo, visitConfirmationText } from './visit-info.js'
+import { applyBrandName, renderUnitInfo, visitConfirmationText } from './visit-info.js'
 
 const COMMERCIAL_INTENTS = new Set([
   'info_request',
@@ -285,6 +285,12 @@ export class AgentOrchestrator {
       },
     })
     if (!unit) throw new Error(`Unit ${input.unitId} not found for tenant`)
+    // same calendar the booking uses: the default one, else the first
+    const calendar = await db.calendar.findFirst({
+      where: { unitId: input.unitId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      select: { slotDurationMin: true },
+    })
     const settings = await loadAgentSettings(db, input.unitId, providers.models)
     if (input.overrides?.persona) settings.persona = input.overrides.persona
     if (input.overrides?.model)
@@ -326,7 +332,7 @@ export class AgentOrchestrator {
       startedAt: Date.now(),
       trace,
       settings,
-      unit,
+      unit: { ...unit, visitDurationMin: calendar?.slotDurationMin ?? null },
       salesBrain: brain,
       salesBrainVersion: version,
       promptVersions: {},
@@ -712,6 +718,7 @@ export class AgentOrchestrator {
         businessHours: ctx.settings.businessHours,
         visitInstructions: ctx.settings.visitInstructions,
         visitLabel: ctx.settings.visitLabel,
+        visitDurationMin: ctx.unit.visitDurationMin,
       }),
       ctx.memory.upcomingAppointment
         ? `VISITA JÁ AGENDADA: ${formatInZone(ctx.memory.upcomingAppointment.startsAt, ctx.unit.timezone, "EEEE dd/MM 'às' HH:mm")} (iso: ${ctx.memory.upcomingAppointment.startsAt.toISOString()}). Se a pessoa quiser mudar o horário, ofereça opções da lista de horários disponíveis e use a ação reschedule_appointment com o iso exato do novo horário. Se quiser cancelar, use cancel_appointment e ofereça reagendar depois. Não crie uma segunda visita.`
@@ -807,7 +814,7 @@ export class AgentOrchestrator {
       ctx.generation = res.data
     }
     ctx.confidence = ctx.generation.confidence
-    ctx.finalReply = ctx.generation.reply.trim()
+    ctx.finalReply = applyBrandName(ctx.generation.reply.trim())
     ctx.actions = [...ctx.generation.actions]
   }
 
@@ -942,6 +949,8 @@ export class AgentOrchestrator {
   /** Applies model-proposed actions that need deterministic validation before persistence. */
   private async applyActions(ctx: AgentContext) {
     const { db, providers } = this.deps
+    // validators may have rewritten the reply after generation: the brand name is fixed here, last
+    if (ctx.finalReply) ctx.finalReply = applyBrandName(ctx.finalReply)
     const kept: AgentAction[] = []
     for (const action of ctx.actions) {
       if (action.type === 'book_appointment') {

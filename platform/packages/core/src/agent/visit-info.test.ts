@@ -39,7 +39,9 @@ describe('renderUnitInfo', () => {
       businessHours: [{ weekday: 1, start: '09:00', end: '18:00' }],
       visitInstructions: 'Procure a recepção.',
       visitLabel: 'visita presencial na unidade',
+      visitDurationMin: 20,
     })
+    expect(info).toContain('cerca de 20 minutos')
     expect(info).toContain(
       'Endereço: Av. Historiador Rubens de Mendonça, 1000 - Bosque da Saúde, Cuiabá/MT',
     )
@@ -54,6 +56,7 @@ describe('renderUnitInfo', () => {
       { businessHours: [], visitInstructions: null, visitLabel: 'visita' },
     )
     expect(info).toContain('não invente')
+    expect(info).toContain('não cite duração')
   })
 })
 
@@ -86,7 +89,8 @@ describe('visitConfirmationText', () => {
       visitLabel: 'visita',
       visitInstructions: null,
     })
-    expect(text).toContain('VOX2you Cuiabá')
+    expect(text).toContain('VOX Cuiabá')
+    expect(text).not.toMatch(/VOX2you/)
     expect(text).not.toContain('Como chegar')
     expect(text).not.toContain('Duração')
   })
