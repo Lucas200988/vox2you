@@ -1,5 +1,54 @@
 # Retomada — o que fazer ao voltar
 
+## Situação em 2026-12-18: o servidor foi apagado
+
+O que se apurou nesta data (sessão de 18/12):
+
+- O **Deploy #8** falhou no passo *Prepare SSH*. A chave `DEPLOY_SSH_KEY` foi lida corretamente,
+  mas o servidor não respondeu na porta 22. Esse deploy também rodou por engano na branch
+  **master**; o certo é `claude/brave-fermat-k7tfvc`.
+- https://vox.sonare.com.br não abre.
+- Na conta AWS **lucas.sonare (561757826924)** o Lightsail não tem nenhuma instância e nenhum
+  snapshot.
+- A fatura de **novembro/2026** dessa conta tem **USD 23,22 de Lightsail em São Paulo**. Portanto o
+  servidor estava nessa conta, rodou em novembro e foi apagado depois disso, sem snapshot.
+- **Perdido**: tudo o que só existia no servidor, ou seja, o banco (usuários, unidade, agente,
+  base de conhecimento, chaves Anthropic/OpenAI cadastradas no CRM) e os backups diários, que
+  ficavam no próprio servidor (o backup externo via rclone nunca foi configurado). Como o WhatsApp
+  não estava conectado, provavelmente não havia conversas reais de clientes.
+- **Intacto**: todo o código, no GitHub, branch `claude/brave-fermat-k7tfvc`.
+
+Pendente **antes** de recriar, para entender a causa:
+
+1. **Fatura de dezembro/2026** (Faturamento → Faturas → período dezembro): o valor de Lightsail
+   indica até que dia o servidor rodou.
+2. **CloudTrail** em `sa-east-1` → *Event history*, filtro *Event name* = `DeleteInstance` (ou
+   *Event source* = `lightsail.amazonaws.com`): mostra quem apagou e quando (guarda 90 dias). Se o
+   usuário ou o horário forem desconhecidos, antes de tudo: trocar a senha da AWS, ativar MFA e
+   revisar usuários IAM e chaves de acesso.
+
+Depois, **recriar o servidor**:
+
+- instância nova em São Paulo, com **IP estático**;
+- DNS de `vox.sonare.com.br` e `api.vox.sonare.com.br` apontando para o IP novo;
+- segredos `DEPLOY_HOST` e `DEPLOY_SSH_KEY` atualizados no GitHub;
+- Deploy na branch `claude/brave-fermat-k7tfvc` **com seed marcado** (banco vazio);
+- **snapshot automático** do Lightsail e **backup fora do servidor** (`BACKUP_RCLONE_REMOTE`,
+  ver `DEPLOYMENT.md`) ligados desde o primeiro dia;
+- cadastrar de novo as chaves Anthropic e OpenAI pela tela; trocar a senha do admin (§1).
+
+As seções abaixo descrevem o servidor antigo (IP `56.125.141.144`) e serão revistas quando o novo
+existir.
+
+Código pronto e ainda não implantado (CI verde em `1773233`):
+
+- `628b263`: as notificações de atendimento humano, SLA estourado e visita sem desfecho vão para o
+  responsável **e** para gerentes/admins/donos da unidade (antes iam só para um deles).
+- `1773233`: a tela *Conhecimento* aponta documentos indexados com outro modelo de embeddings e tem
+  o botão **Reindexar todos**; também corrige o teste que deixou o CI de `628b263` vermelho.
+
+## Histórico
+
 Estado em 2026-09-14 (noite): **o CRM está no ar** em https://vox.sonare.com.br, com API em
 https://api.vox.sonare.com.br e os sete containers rodando no Lightsail (`56.125.141.144`). O seed
 criou a conta `lucas@sonareengenharia.com.br`, a unidade VOX2you Cuiabá, o funil, os produtos de
