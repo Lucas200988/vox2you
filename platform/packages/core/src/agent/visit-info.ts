@@ -45,11 +45,11 @@ function fullAddress(unit: VisitUnit): string | null {
   return place ? `${address}, ${place}` : address
 }
 
-/** A Google Maps link that opens the unit's address on any phone. */
+/** A Google Maps link that opens the unit's address on any phone (address only: no brand in the URL). */
 export function mapsLink(unit: VisitUnit): string | null {
   const address = fullAddress(unit)
   if (!address) return null
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`VOX2you ${unit.name}, ${address}`)}`
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
 }
 
 /** "seg a qui 09:00–22:00; sex 09:00–19:00; sáb 08:00–13:00" */
