@@ -33,6 +33,8 @@ import { LeadService } from '../crm/lead-service.js'
 import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
 import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
+import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
+import type { AvailableSlot } from '../providers/calendar.js'
 import { evaluateHandoff, isObjection, stillOvercoming } from '../handoff/rules.js'
 import { KnowledgeSearchService } from '../knowledge/search-service.js'
 import { PromptRegistry } from '../prompts/registry.js'
@@ -767,7 +769,7 @@ export class AgentOrchestrator {
         : '',
       `Intenção detectada: ${c.intent}${c.signals.length ? ` | sinais: ${c.signals.join(', ')}` : ''} | sentimento: ${c.sentiment}`,
       ctx.slots
-        ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
+        ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato, também na primeira visita: reschedule_appointment só vale para quem já tem visita agendada. Nunca diga que reservou, agendou ou confirmou um horário sem incluir essa ação na mesma resposta. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
         : '',
       ctx.memory.inboundCount <= 1
         ? 'Primeira mensagem da pessoa: acolha, responda e faça uma pergunta de descoberta leve.'
@@ -1006,7 +1008,15 @@ export class AgentOrchestrator {
     const { db, providers } = this.deps
     // validators may have rewritten the reply after generation: the brand name is fixed here, last
     if (ctx.finalReply) ctx.finalReply = applyBrandName(ctx.finalReply)
+    // a first booking sometimes comes back as "reschedule": with no visit on the books it is a booking
+    if (!ctx.memory.upcomingAppointment)
+      ctx.actions = ctx.actions.map((a) =>
+        a.type === 'reschedule_appointment'
+          ? { type: 'book_appointment', isoStart: a.isoStart, kind: 'visit' }
+          : a,
+      )
     const kept: AgentAction[] = []
+    let bookingTried = false
     for (const action of ctx.actions) {
       if (action.type === 'book_appointment') {
         const slot = ctx.slots?.find(
@@ -1028,53 +1038,8 @@ export class AgentOrchestrator {
           }
           continue
         }
-        const confirmation = (end: Date) =>
-          visitConfirmationText({
-            unit: ctx.unit,
-            start: slot.start,
-            end,
-            visitLabel: ctx.settings.visitLabel,
-            visitInstructions: ctx.settings.visitInstructions,
-          })
-        if (ctx.input.dryRun) {
-          ctx.finalReply = `${ctx.finalReply ?? ''}\n\n${confirmation(slot.end)}`.trim()
-          kept.push(action)
-          continue
-        }
-        const tools = new AgentTools({
-          db,
-          providers,
-          ctx: agentContext(ctx.input.tenantId),
-          unitId: ctx.input.unitId,
-          contactId: ctx.memory.contact.id,
-          leadId: ctx.memory.lead?.id ?? null,
-          timezone: ctx.unit.timezone,
-        })
-        const res = await tools.createAppointment({
-          isoStart: slot.start.toISOString(),
-          kind: action.kind,
-        })
-        ctx.toolCalls.push({
-          ...res,
-          output: res.output
-            ? { id: (res.output as { id: string }).id, startsAt: slot.start.toISOString() }
-            : null,
-        })
-        if (res.error) {
-          ctx.finalReply =
-            `${ctx.finalReply}\n\n(Não consegui confirmar o horário automaticamente; um consultor vai confirmar com você.)`.trim()
-          ctx.actions.push({
-            type: 'create_task',
-            title: `Confirmar agendamento manualmente: ${slot.start.toISOString()}`,
-          })
-          continue
-        }
-        const endsAt = (res.output as { endsAt?: Date } | null)?.endsAt
-        ctx.finalReply =
-          `${ctx.finalReply ?? ''}\n\n${confirmation(endsAt ? new Date(endsAt) : slot.end)}`.trim()
-        ctx.sendVisitLocation = true
-        kept.push(action)
-        ctx.stageSuggestion = 'scheduling'
+        bookingTried = true
+        if (await this.book(ctx, slot, action.kind)) kept.push(action)
         continue
       }
       if (action.type === 'reschedule_appointment' || action.type === 'cancel_appointment') {
@@ -1189,7 +1154,99 @@ export class AgentOrchestrator {
       }
       kept.push(action)
     }
+    // The reply says a visit is booked, yet nothing was booked now and none is on the books: book
+    // the slot it names when that is unambiguous, otherwise ask instead of claiming
+    if (
+      !bookingTried &&
+      !ctx.memory.upcomingAppointment &&
+      ctx.finalReply &&
+      claimsBooking(ctx.finalReply)
+    ) {
+      const slot = ctx.slots?.length
+        ? resolveClaimedSlot(ctx.finalReply, ctx.slots, ctx.unit.timezone)
+        : null
+      const note = (code: string, message: string) => {
+        ctx.validation = {
+          ok: ctx.validation?.ok ?? true,
+          issues: [...(ctx.validation?.issues ?? []), { code, severity: 'warn', message }],
+        }
+      }
+      if (slot) {
+        note(
+          'booking_recovered',
+          `A resposta confirmou ${slot.start.toISOString()} sem a ação de agendamento; agendado pelo sistema`,
+        )
+        if (await this.book(ctx, slot, 'visit'))
+          kept.push({ type: 'book_appointment', isoStart: slot.start.toISOString(), kind: 'visit' })
+      } else {
+        note(
+          'unbacked_booking_claim',
+          'A resposta dizia que a visita estava reservada sem agendamento; trocada por uma pergunta',
+        )
+        ctx.finalReply = bookingQuestion(ctx.slots ?? [], ctx.unit.timezone)
+        if (!ctx.slots?.length)
+          kept.push({
+            type: 'create_task',
+            title: 'Cliente aceitou agendar: confirmar o horário da visita manualmente',
+          })
+      }
+    }
     ctx.actions = kept
+  }
+
+  /**
+   * Books one offered slot and attaches the full confirmation (date, address, map, duration) to
+   * the reply. False when the booking could not be made; the reply then says a consultant confirms.
+   */
+  private async book(
+    ctx: AgentContext,
+    slot: AvailableSlot,
+    kind: Extract<AgentAction, { type: 'book_appointment' }>['kind'],
+  ): Promise<boolean> {
+    const { db, providers } = this.deps
+    const confirmation = (end: Date) =>
+      visitConfirmationText({
+        unit: ctx.unit,
+        start: slot.start,
+        end,
+        visitLabel: ctx.settings.visitLabel,
+        visitInstructions: ctx.settings.visitInstructions,
+      })
+    if (ctx.input.dryRun) {
+      ctx.finalReply = `${ctx.finalReply ?? ''}\n\n${confirmation(slot.end)}`.trim()
+      return true
+    }
+    const tools = new AgentTools({
+      db,
+      providers,
+      ctx: agentContext(ctx.input.tenantId),
+      unitId: ctx.input.unitId,
+      contactId: ctx.memory.contact.id,
+      leadId: ctx.memory.lead?.id ?? null,
+      timezone: ctx.unit.timezone,
+    })
+    const res = await tools.createAppointment({ isoStart: slot.start.toISOString(), kind })
+    ctx.toolCalls.push({
+      ...res,
+      output: res.output
+        ? { id: (res.output as { id: string }).id, startsAt: slot.start.toISOString() }
+        : null,
+    })
+    if (res.error) {
+      ctx.finalReply =
+        `${ctx.finalReply}\n\n(Não consegui confirmar o horário automaticamente; um consultor vai confirmar com você.)`.trim()
+      ctx.actions.push({
+        type: 'create_task',
+        title: `Confirmar agendamento manualmente: ${slot.start.toISOString()}`,
+      })
+      return false
+    }
+    const endsAt = (res.output as { endsAt?: Date } | null)?.endsAt
+    ctx.finalReply =
+      `${ctx.finalReply ?? ''}\n\n${confirmation(endsAt ? new Date(endsAt) : slot.end)}`.trim()
+    ctx.sendVisitLocation = true
+    ctx.stageSuggestion = 'scheduling'
+    return true
   }
 
   /** The message that triggered the run: its type decides a voice reply, its provider id anchors a reaction. */
