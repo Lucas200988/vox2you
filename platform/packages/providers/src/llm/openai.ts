@@ -20,7 +20,7 @@ export class OpenAILLMProvider implements LLMProvider {
         model: req.model,
         max_completion_tokens: req.maxTokens ?? 1024,
         temperature: req.temperature,
-        messages: [...(req.system ? [{ role: 'system' as const, content: req.system }] : []), ...req.messages.map((m) => ({ role: m.role, content: m.content }))],
+        messages: [...(req.system || req.systemPrefix ? [{ role: 'system' as const, content: [req.systemPrefix, req.system].filter(Boolean).join('\n\n') }] : []), ...req.messages.map((m) => ({ role: m.role, content: m.content }))],
         ...(req.jsonSchema ? { response_format: { type: 'json_schema' as const, json_schema: { name: req.jsonSchema.name, schema: req.jsonSchema.schema } } } : {}),
         ...(req.tools?.length ? { tools: req.tools.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
       })

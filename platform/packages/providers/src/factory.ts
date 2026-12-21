@@ -90,7 +90,7 @@ export interface ProviderStatus {
 
 export function defaultModelRouting(env: ProviderEnv): ModelRouting {
   const fast = env.LLM_MODEL_FAST ?? 'claude-haiku-4-5'
-  const smart = env.LLM_MODEL_SMART ?? 'claude-opus-5'
+  const smart = env.LLM_MODEL_SMART ?? 'claude-sonnet-5-5'
   const evalModel = env.LLM_MODEL_EVAL ?? smart
   return {
     classify: fast,
@@ -141,7 +141,9 @@ export function createProvidersFromEnv(
       ? new FallbackLLMProvider([primary, new OpenAILLMProvider({ apiKey: env.OPENAI_API_KEY })], {
           modelMap: {
             openai: {
+              'claude-opus-5-5': 'gpt-4.1',
               'claude-opus-5': 'gpt-4.1',
+              'claude-sonnet-5-5': 'gpt-4.1',
               'claude-sonnet-5': 'gpt-4.1',
               'claude-haiku-4-5': 'gpt-4.1-mini',
             },

@@ -130,7 +130,7 @@ export default function PlaygroundPage() {
           <Input
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="ex.: claude-opus-5"
+            placeholder="ex.: claude-haiku-5-5"
           />
         </Field>
         <Field label="Persona (override)">
