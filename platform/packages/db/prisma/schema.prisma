@@ -1228,7 +1228,7 @@ model FollowUpPolicy {
   id                 String   @id @default(uuid()) @db.Uuid
   unitId             String   @unique @map("unit_id") @db.Uuid
   maxPerWeek         Int      @default(3) @map("max_per_week")
-  minHoursBetween    Int      @default(20) @map("min_hours_between")
+  minHoursBetween    Int      @default(6) @map("min_hours_between")
   maxAttempts        Int      @default(4) @map("max_attempts")
   quietHoursStart    String   @default("21:00") @map("quiet_hours_start")
   quietHoursEnd      String   @default("08:00") @map("quiet_hours_end")

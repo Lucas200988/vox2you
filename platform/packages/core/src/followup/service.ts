@@ -3,6 +3,7 @@ import { isQuietHours, nextAllowedTime } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import type { TenantContext } from '../tenant/context.js'
 import { ConsentService } from '../crm/consent-service.js'
+import { fitInWindow } from './planner.js'
 
 export interface FollowUpPolicyResolved {
   maxPerWeek: number
@@ -17,7 +18,7 @@ export async function loadFollowUpPolicy(db: Db | DbTx, unitId: string): Promise
   const row = await db.followUpPolicy.findUnique({ where: { unitId } })
   return {
     maxPerWeek: row?.maxPerWeek ?? 3,
-    minHoursBetween: row?.minHoursBetween ?? 20,
+    minHoursBetween: row?.minHoursBetween ?? 6,
     maxAttempts: row?.maxAttempts ?? 4,
     quietHoursStart: row?.quietHoursStart ?? '21:00',
     quietHoursEnd: row?.quietHoursEnd ?? '08:00',
@@ -28,27 +29,42 @@ export async function loadFollowUpPolicy(db: Db | DbTx, unitId: string): Promise
 export class FollowUpService {
   constructor(private readonly db: Db) {}
 
-  /** Schedules (or replaces) the pending follow-up for a lead, enforcing quiet hours and frequency limits. */
+  /**
+   * Schedules (or replaces) the pending follow-up for a lead, enforcing quiet hours and frequency limits.
+   * `fitWindowUntil` keeps the touch inside the session window (null result when it cannot fit);
+   * `internal` marks a follow-up that sends nothing to the customer (a task for a human), so the
+   * messaging limits do not apply to it.
+   */
   static async scheduleTx(
     tx: DbTx,
     ctx: TenantContext,
-    params: { leadId: string; conversationId?: string; unitId: string; timezone: string; scheduledAt: Date; reason: string; goal?: string; scenario?: string; strategy?: string; policy: FollowUpPolicyResolved },
+    params: { leadId: string; conversationId?: string; unitId: string; timezone: string; scheduledAt: Date; reason: string; goal?: string; scenario?: string; strategy?: string; policy: FollowUpPolicyResolved; fitWindowUntil?: Date | null; internal?: boolean },
   ) {
     const lead = await tx.lead.findFirst({ where: { id: params.leadId, tenantId: ctx.tenantId }, select: { contactId: true, doNotContactUntil: true } })
     if (!lead) return null
     if (await ConsentService.isOptedOut(tx, lead.contactId)) return null
 
     let at = params.scheduledAt
-    if (lead.doNotContactUntil && lead.doNotContactUntil > at) at = lead.doNotContactUntil
-    if (isQuietHours(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)) at = nextAllowedTime(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)
-
-    const weekAgo = new Date(Date.now() - 7 * 864e5)
-    const sentThisWeek = await tx.followUp.count({ where: { leadId: params.leadId, status: 'sent', sentAt: { gte: weekAgo } } })
-    if (sentThisWeek >= params.policy.maxPerWeek) return null
-    const lastSent = await tx.followUp.findFirst({ where: { leadId: params.leadId, status: 'sent' }, orderBy: { sentAt: 'desc' } })
-    if (lastSent?.sentAt) {
-      const minNext = new Date(lastSent.sentAt.getTime() + params.policy.minHoursBetween * 36e5)
-      if (at < minNext) at = minNext
+    if (!params.internal) {
+      const weekAgo = new Date(Date.now() - 7 * 864e5)
+      const sentThisWeek = await tx.followUp.count({ where: { leadId: params.leadId, status: 'sent', sentAt: { gte: weekAgo } } })
+      if (sentThisWeek >= params.policy.maxPerWeek) return null
+      // earliest moment allowed: the customer's "not before" date and the gap after the last touch
+      let notBefore = lead.doNotContactUntil && lead.doNotContactUntil > at ? lead.doNotContactUntil : at
+      const lastSent = await tx.followUp.findFirst({ where: { leadId: params.leadId, status: 'sent' }, orderBy: { sentAt: 'desc' } })
+      if (lastSent?.sentAt) {
+        const minNext = new Date(lastSent.sentAt.getTime() + params.policy.minHoursBetween * 36e5)
+        if (notBefore < minNext) notBefore = minNext
+      }
+      if (params.fitWindowUntil) {
+        const now = new Date()
+        const fitted = fitInWindow({ at, notBefore: notBefore > now ? notBefore : now, deadline: params.fitWindowUntil, timezone: params.timezone, quietHoursStart: params.policy.quietHoursStart, quietHoursEnd: params.policy.quietHoursEnd })
+        if (!fitted) return null
+        at = fitted
+      } else {
+        at = notBefore
+        if (isQuietHours(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)) at = nextAllowedTime(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)
+      }
     }
     const attempts = await tx.followUp.count({ where: { leadId: params.leadId, status: 'sent' } })
 

@@ -32,7 +32,7 @@ import { ConversationService } from '../crm/conversation-service.js'
 import { LeadService } from '../crm/lead-service.js'
 import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
-import { planFollowUp } from '../followup/planner.js'
+import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
 import { evaluateHandoff, isObjection, stillOvercoming } from '../handoff/rules.js'
 import { KnowledgeSearchService } from '../knowledge/search-service.js'
 import { PromptRegistry } from '../prompts/registry.js'
@@ -42,7 +42,7 @@ import { pickOwner } from '../crm/assignment.js'
 import { computeLeadScore, DEFAULT_SCORING_WEIGHTS } from '../scoring/lead-scoring.js'
 import { loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
-import { isSessionWindowOpen } from '../window/policy.js'
+import { isSessionWindowOpen, sessionWindowDeadline } from '../window/policy.js'
 import { createTask } from '../crm/task-service.js'
 import {
   applyBrandName,
@@ -1581,7 +1581,6 @@ export class AgentOrchestrator {
           a.type === 'schedule_followup',
       )
       const policy = await loadFollowUpPolicy(tx, ctx.input.unitId)
-      const attempts = await tx.followUp.count({ where: { leadId, status: 'sent' } })
       const plan = planFollowUp({
         classification: c,
         stageKey,
@@ -1597,7 +1596,9 @@ export class AgentOrchestrator {
           ctx.actions.some(
             (a) => a.type === 'book_appointment' || a.type === 'reschedule_appointment',
           ),
-        attemptsSoFar: attempts,
+        // the customer has just written, so no touch is unanswered yet; the touches that follow
+        // this one are chained by the follow-up executor
+        attemptsSoFar: 0,
         policy,
       })
       let followUpAt: Date | null = null
@@ -1620,20 +1621,12 @@ export class AgentOrchestrator {
             scenario: plan.scenario,
             strategy: plan.strategy,
             policy,
+            // the nudge has to land while a free-form message can still go out
+            fitWindowUntil: isInWindowScenario(plan.scenario)
+              ? sessionWindowDeadline(m.conversation.channelKind, new Date())
+              : null,
           })
           followUpAt = fu?.scheduledAt ?? null
-        } else if (plan.strategy === 'task_for_human') {
-          await createTask(tx, {
-            data: {
-              tenantId: ctx.input.tenantId,
-              leadId,
-              title: 'Follow-ups automáticos esgotados: decidir próximo passo',
-              kind: 'call',
-              priority: 'normal',
-              createdBy: 'agent',
-              assigneeId: m.lead!.ownerId,
-            },
-          })
         }
       } else {
         followUpAt = plan.schedule ? (plan.scheduledAt ?? null) : null

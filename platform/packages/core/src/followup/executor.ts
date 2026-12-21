@@ -1,5 +1,16 @@
 import { z } from 'zod'
-import { FollowUpService } from './service.js'
+import { WHATSAPP_SESSION_WINDOW_HOURS } from '@vox/shared'
+import { FollowUpService, loadFollowUpPolicy } from './service.js'
+import {
+  CLOSING_AFTER_HOURS,
+  CLOSING_GOAL,
+  CLOSING_SCENARIO,
+  HANDOVER_SCENARIO,
+  TOUCHES_PER_SILENCE,
+  followUpDirectives,
+  isInWindowScenario,
+} from './planner.js'
+import { pickOwner } from '../crm/assignment.js'
 import type { AgentDeps } from '../agent/types.js'
 import { callJson } from '../agent/llm-json.js'
 import { loadMemory, renderFacts, renderHistory } from '../agent/memory.js'
@@ -10,7 +21,7 @@ import { OutboundService } from '../outbound/service.js'
 import { PromptRegistry } from '../prompts/registry.js'
 import { loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
-import { isSessionWindowOpen } from '../window/policy.js'
+import { isSessionWindowOpen, sessionWindowDeadline } from '../window/policy.js'
 import { runGuardrails } from '../agent/guardrails.js'
 import type { RealtimePublisher } from '../jobs/types.js'
 import { createTask } from '../crm/task-service.js'
@@ -62,6 +73,26 @@ export class FollowUpExecutor {
     if (conversation.lastInboundAt && conversation.lastInboundAt > fu.createdAt)
       return skip('customer_replied')
 
+    // The automatic touches went unanswered and the window closed: a human takes it from here
+    if (fu.strategy === 'task_for_human') {
+      await createTask(db, {
+        data: {
+          tenantId: fu.tenantId,
+          leadId: fu.leadId,
+          title: 'Lead não respondeu às retomadas automáticas: tentar contato por ligação',
+          kind: 'call',
+          priority: 'normal',
+          createdBy: 'agent',
+          assigneeId: fu.lead.ownerId ?? (await pickOwner(db, fu.lead.unitId)),
+        },
+      })
+      await db.lead.update({
+        where: { id: fu.leadId },
+        data: { nextFollowupAt: null, nextFollowupReason: null },
+      })
+      return skip('handed_to_human')
+    }
+
     const settings = await loadAgentSettings(db, fu.lead.unitId, providers.models)
     const outbound = new OutboundService(db, providers, this.realtime)
     const windowOpen = isSessionWindowOpen(conversation.channel.kind, conversation.lastInboundAt)
@@ -112,9 +143,20 @@ export class FollowUpExecutor {
     }
 
     const memory = await loadMemory(db, conversation.id, 10)
+    const earlier = conversation.lastInboundAt
+      ? await db.followUp.findMany({
+          where: {
+            leadId: fu.leadId,
+            status: 'sent',
+            sentAt: { gt: conversation.lastInboundAt },
+          },
+          orderBy: { sentAt: 'asc' },
+          select: { draftMessage: true },
+        })
+      : []
     const catalog = await new ProductService(db).catalogForAgent(ctx, fu.lead.unitId)
     const prompt = await prompts.resolve(fu.tenantId, 'followup.compose')
-    const user = PromptRegistry.render(prompt.content, {
+    const composed = PromptRegistry.render(prompt.content, {
       scenario: fu.scenario ?? 'generic',
       goal: fu.goal ?? 'retomar a conversa',
       facts: renderFacts(memory.facts),
@@ -125,6 +167,12 @@ export class FollowUpExecutor {
       last_messages: renderHistory(memory.recent.slice(-6), 1500),
       agent_name: settings.agentName,
     })
+    const user = `${composed}\n\n${followUpDirectives({
+      touch: earlier.length + 1,
+      closing: fu.scenario === CLOSING_SCENARIO,
+      previous: earlier.flatMap((e) => (e.draftMessage ? [e.draftMessage] : [])),
+      sdr: settings.salesMode === 'sdr',
+    })}`
     const res = await callJson(providers.llm, {
       model: settings.models.generate,
       task: 'followup',
@@ -144,6 +192,7 @@ export class FollowUpExecutor {
       maxChars: 400,
       maxQuestions: 1,
       timezone: fu.lead.unit.timezone,
+      salesMode: settings.salesMode,
     })
     if (!guard.ok) {
       logger.warn({ followUpId, issues: guard.issues }, 'follow-up blocked by guardrails')
@@ -190,6 +239,66 @@ export class FollowUpExecutor {
         decisionReason: `followup:${fu.scenario ?? 'generic'}`,
       },
     })
+    await this.scheduleNext(fu, conversation)
     return { status: 'sent', messageId: msg.id }
+  }
+
+  /**
+   * After a touch goes out: the closing message while the window is still open, and when nothing
+   * else fits, a task for a human at the moment the window closes. Both are cancelled if the
+   * customer writes back.
+   */
+  private async scheduleNext(
+    fu: {
+      tenantId: string
+      leadId: string
+      scenario: string | null
+      lead: { unitId: string; unit: { timezone: string } }
+    },
+    conversation: { id: string; lastInboundAt: Date | null; channel: { kind: string } },
+  ) {
+    const { db } = this.deps
+    const closing = fu.scenario === CLOSING_SCENARIO
+    const lastInbound = conversation.lastInboundAt
+    if (!lastInbound || (!closing && !isInWindowScenario(fu.scenario))) return
+    const ctx = agentContext(fu.tenantId)
+    const policy = await loadFollowUpPolicy(db, fu.lead.unitId)
+    const base = {
+      leadId: fu.leadId,
+      conversationId: conversation.id,
+      unitId: fu.lead.unitId,
+      timezone: fu.lead.unit.timezone,
+      policy,
+    }
+    const sentSince = await db.followUp.count({
+      where: { leadId: fu.leadId, status: 'sent', sentAt: { gt: lastInbound } },
+    })
+    if (!closing && sentSince < Math.min(TOUCHES_PER_SILENCE, policy.maxAttempts)) {
+      const next = await db.$transaction((tx) =>
+        FollowUpService.scheduleTx(tx, ctx, {
+          ...base,
+          scheduledAt: new Date(lastInbound.getTime() + CLOSING_AFTER_HOURS * 36e5),
+          reason: 'cadence:closing',
+          goal: CLOSING_GOAL,
+          scenario: CLOSING_SCENARIO,
+          strategy: 'text',
+          fitWindowUntil: sessionWindowDeadline(conversation.channel.kind, lastInbound),
+        }),
+      )
+      if (next) return
+    }
+    await db.$transaction((tx) =>
+      FollowUpService.scheduleTx(tx, ctx, {
+        ...base,
+        scheduledAt: new Date(
+          lastInbound.getTime() + WHATSAPP_SESSION_WINDOW_HOURS * 36e5 + 5 * 60000,
+        ),
+        reason: 'cadence:handover',
+        goal: 'Retomadas automáticas sem resposta: passar o lead para um consultor',
+        scenario: HANDOVER_SCENARIO,
+        strategy: 'task_for_human',
+        internal: true,
+      }),
+    )
   }
 }
