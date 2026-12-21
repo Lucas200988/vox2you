@@ -286,6 +286,24 @@ describe('EvolutionProvider', () => {
     expect(body.delay).toBeUndefined()
   })
 
+  it('deletes a message the business sent for everyone in the chat', async () => {
+    const f = fakeFetch([{ status: 201, body: {} }])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+    })
+    await p.deleteMessage({ to: '5565999990000', providerMessageId: 'MSG1' })
+    expect(f.calls[0]!.url).toBe('http://evo/chat/deleteMessageForEveryone/vox-1')
+    expect(f.calls[0]!.init.method).toBe('DELETE')
+    expect(JSON.parse(String(f.calls[0]!.init.body))).toEqual({
+      id: 'MSG1',
+      remoteJid: '5565999990000@s.whatsapp.net',
+      fromMe: true,
+    })
+  })
+
   it('refuses templates (official API only) and downloads media as base64', async () => {
     const f = fakeFetch([
       { body: { base64: Buffer.from('ogg-bytes').toString('base64'), mimetype: 'audio/ogg' } },

@@ -343,7 +343,7 @@ describe.skipIf(!RUN)('API', () => {
     expect(row.status).toBe('active')
     expect((row.config as { phone?: string }).phone).toBe('5565911112222')
 
-    // A reply typed on the unit's phone: stored as outbound and the agent stops in that conversation
+    // A reply typed on the unit's phone: stored as outbound and the agent stays on
     const customer = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
     const reply = await hook({
       event: 'messages.upsert',
@@ -358,7 +358,11 @@ describe.skipIf(!RUN)('API', () => {
       },
     })
     expect(reply.statusCode, reply.body).toBe(200)
-    let conv: { mode: string; messages: Array<{ direction: string; authorType: string }> } | null =
+    let conv: {
+      id: string
+      mode: string
+      messages: Array<{ direction: string; authorType: string }>
+    } | null =
       null
     for (let i = 0; i < 40 && !conv?.messages.length; i++) {
       await new Promise((r) => setTimeout(r, 100))
@@ -368,7 +372,64 @@ describe.skipIf(!RUN)('API', () => {
       })
     }
     expect(conv?.messages.map((m) => [m.direction, m.authorType])).toEqual([['outbound', 'user']])
-    expect(conv?.mode).toBe('human')
+    expect(conv?.mode).toBe('ai')
+
+    // `#eu` on the phone locks the conversation with a person; the code is deleted, not stored
+    const phoneMsg = (id: string, text: string, fromMe: boolean) =>
+      hook({
+        event: 'messages.upsert',
+        instance,
+        data: {
+          key: { id, remoteJid: `${customer}@s.whatsapp.net`, fromMe },
+          pushName: fromMe ? 'Unidade' : 'Mara',
+          message: { conversation: text },
+          messageType: 'conversation',
+          messageTimestamp: Math.floor(Date.now() / 1000),
+          source: 'android',
+        },
+      })
+    const reload = () =>
+      db.conversation.findUniqueOrThrow({
+        where: { id: conv!.id },
+        include: { messages: { orderBy: { createdAt: 'asc' } } },
+      })
+    const until = async (ok: (c: Awaited<ReturnType<typeof reload>>) => boolean) => {
+      let c = await reload()
+      for (let i = 0; i < 60 && !ok(c); i++) {
+        await new Promise((r) => setTimeout(r, 100))
+        c = await reload()
+      }
+      return c
+    }
+    const takeId = `TAKE${Date.now()}`
+    expect((await phoneMsg(takeId, '#EU ', true)).statusCode).toBe(200)
+    let locked = await until((c) => c.mode === 'human')
+    expect(locked.mode).toBe('human')
+    expect(locked.handoffReason).toBe('assumida pelo celular (#eu)')
+    expect(locked.messages).toHaveLength(1)
+    expect(messaging.deleted).toContainEqual({ to: customer, providerMessageId: takeId })
+
+    // the customer writes while a person has it: the agent stays silent (timestamps are per second)
+    await new Promise((r) => setTimeout(r, 1100))
+    expect((await phoneMsg(`IN${Date.now()}`, 'Quanto custa o curso?', false)).statusCode).toBe(
+      200,
+    )
+    locked = await until((c) => c.messages.length === 2)
+    await new Promise((r) => setTimeout(r, 300))
+    locked = await reload()
+    expect(locked.messages.map((m) => m.direction)).toEqual(['outbound', 'inbound'])
+
+    // `#ia` gives it back and the agent answers the pending message right away
+    expect((await phoneMsg(`BACK${Date.now()}`, '#ia', true)).statusCode).toBe(200)
+    const resumed = await until(
+      (c) => c.mode === 'ai' && c.messages.at(-1)?.authorType === 'agent',
+    )
+    expect(resumed.mode).toBe('ai')
+    expect(resumed.messages.map((m) => [m.direction, m.authorType])).toEqual([
+      ['outbound', 'user'],
+      ['inbound', 'contact'],
+      ['outbound', 'agent'],
+    ])
 
     const close = await hook({
       event: 'connection.update',
@@ -440,6 +501,12 @@ describe.skipIf(!RUN)('API', () => {
       payload: { mode: 'ai' },
     })
     expect(resume.json().conversation.mode).toBe('ai')
+    // the last message is ours: nothing pending, so the agent does not speak up
+    const afterResume = await db.message.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+    })
+    expect(afterResume?.type).toBe('template')
     const copilot = await app.inject({
       method: 'POST',
       url: `/api/v1/conversations/${conversationId}/copilot`,
@@ -448,6 +515,54 @@ describe.skipIf(!RUN)('API', () => {
     })
     expect(copilot.statusCode, copilot.body).toBe(200)
     expect(copilot.json().suggestedReply).toBeTruthy()
+  })
+
+  it('answers what the customer wrote meanwhile when a conversation goes back to the agent', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const phone = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
+    const inbound = (text: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/simulate/inbound',
+        headers: h,
+        payload: { phone, name: 'Mara', text },
+      })
+    const first = await inbound('Oi, boa tarde')
+    expect(first.statusCode, first.body).toBe(200)
+    const conversationId = first.json().conversationId as string
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'human' },
+    })
+    // provider timestamps have one-second precision: keep the steps in distinct seconds
+    const nextSecond = () => new Promise((r) => setTimeout(r, 1100))
+    await nextSecond()
+    const waiting = await inbound('Quanto fica o curso de palestrante?')
+    expect(waiting.json().run?.decision).toBe('silent')
+    const last = () =>
+      db.message.findFirst({ where: { conversationId }, orderBy: { createdAt: 'desc' } })
+    expect((await last())?.direction).toBe('inbound')
+
+    const back = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'ai' },
+    })
+    expect(back.statusCode, back.body).toBe(200)
+    const reply = await last()
+    expect([reply?.direction, reply?.authorType]).toEqual(['outbound', 'agent'])
+    // already back with the agent: clicking again does not answer twice
+    const count = await db.message.count({ where: { conversationId } })
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'ai' },
+    })
+    expect(await db.message.count({ where: { conversationId } })).toBe(count)
   })
 
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {

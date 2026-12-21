@@ -38,8 +38,18 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:id/mode', { schema: { tags: ['inbox'], params: IdParams, body: ConversationModeSchema }, preHandler: app.requireAuth('inbox:write') }, async (req) => {
     const body = req.body as z.infer<typeof ConversationModeSchema>
     const auth = req.auth!
-    const updated = await conversations.setMode(auth, (req.params as z.infer<typeof IdParams>).id, body.mode, { assigneeId: body.assigneeId ?? (body.mode === 'human' ? auth.userId : undefined), reason: body.reason })
+    const id = (req.params as z.infer<typeof IdParams>).id
+    const before = await app.ctx.db.conversation.findFirst({ where: { id, tenantId: auth.tenantId }, select: { mode: true } })
+    const updated = await conversations.setMode(auth, id, body.mode, { assigneeId: body.assigneeId ?? (body.mode === 'human' ? auth.userId : undefined), reason: body.reason })
     await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: updated.unitId, conversationId: updated.id, payload: { mode: updated.mode, assigneeId: updated.assigneeId }, at: new Date().toISOString() })
+    // Back to the agent: answer what the customer wrote while a person had the conversation.
+    if (body.mode === 'ai' && before && before.mode !== 'ai') {
+      const pending = app.ctx.inbound.answerPending(auth.tenantId, updated.id).catch((err: unknown) => {
+        app.ctx.logger.error({ err, conversationId: updated.id }, 'reply to pending messages failed')
+        return null
+      })
+      if (app.ctx.config.INBOUND_INLINE === '1') await pending
+    }
     return { conversation: updated }
   })
 

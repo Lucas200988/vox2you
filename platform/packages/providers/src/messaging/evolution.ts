@@ -325,6 +325,13 @@ export class EvolutionProvider implements MessagingProvider {
     )
   }
 
+  async deleteMessage(msg: { to: string; providerMessageId: string }): Promise<void> {
+    await this.gateway.request(`/chat/deleteMessageForEveryone/${enc(this.cfg.instance)}`, {
+      method: 'DELETE',
+      body: { id: msg.providerMessageId, remoteJid: toJid(msg.to), fromMe: true },
+    })
+  }
+
   /** Read receipts stay with the phone: the gateway is configured with readMessages=false. */
   async markRead(): Promise<void> {}
 
