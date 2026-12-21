@@ -77,6 +77,22 @@ export interface OutboundLocation {
   address?: string
 }
 
+/** Recorded voice note (push-to-talk), not a file attachment */
+export interface OutboundVoice {
+  to: string
+  audio: Buffer
+  /** e.g. audio/wav; the provider converts to what WhatsApp plays as a voice note */
+  mimeType: string
+  durationSec?: number
+}
+
+/** Emoji reaction on one of the customer's messages */
+export interface OutboundReaction {
+  to: string
+  providerMessageId: string
+  emoji: string
+}
+
 export interface OutboundTemplate {
   to: string
   templateName: string
@@ -144,6 +160,10 @@ export interface MessagingProvider {
   sendInteractive(msg: OutboundInteractive): Promise<SendResult>
   /** Native map pin; providers without it are skipped (the text already carries a Maps link). */
   sendLocation?(msg: OutboundLocation): Promise<SendResult>
+  /** Voice note from raw audio; providers without it get a text reply instead */
+  sendVoice?(msg: OutboundVoice): Promise<SendResult>
+  /** Emoji reaction; providers without it skip reactions */
+  sendReaction?(msg: OutboundReaction): Promise<SendResult>
   markRead(providerMessageId: string): Promise<void>
   downloadMedia(providerMediaId: string): Promise<DownloadedMedia>
   listTemplates(): Promise<ProviderTemplate[]>

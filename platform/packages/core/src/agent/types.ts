@@ -89,6 +89,10 @@ export interface MemorySnapshot {
   /** Next scheduled/confirmed appointment for the lead (what "remarcar"/"cancelar" refer to) */
   upcomingAppointment: { id: string; startsAt: Date; endsAt: Date; status: string; kind: string } | null
   consecutiveBlockedRuns: number
+  /** Objections the agent already answered in this conversation (drives the 3-attempts-then-handoff rule) */
+  objectionAttempts: number
+  /** Earlier price questions: the first is a question, a repeat counts as an objection */
+  priceAsks: number
   optedOut: boolean
 }
 
@@ -141,6 +145,10 @@ export interface AgentContext {
   finalReply: string | null
   /** A visit was booked in this run: the unit's map pin follows the reply */
   sendVisitLocation?: boolean
+  /** Set when the customer is objecting to the visit: which attempt this reply is, out of how many */
+  objection?: { attempt: number; limit: number } | null
+  /** The customer message that triggered this run (loaded once; null for playground/follow-ups) */
+  inbound?: { type: string; providerMessageId: string | null } | null
   actions: AgentAction[]
   decision: 'reply' | 'handoff' | 'silent' | 'template_required' | 'blocked'
   decisionReason: string | null

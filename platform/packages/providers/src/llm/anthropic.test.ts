@@ -105,4 +105,18 @@ describe('AnthropicLLMProvider', () => {
       (create.mock.calls[1] as unknown as [Record<string, unknown>])[0]['fallbacks'],
     ).toBeUndefined()
   })
+  it('sends pictures as image blocks before the text of the message', async () => {
+    const p = new AnthropicLLMProvider({ apiKey: 'k' })
+    const create = stub(p)
+    await p.complete({
+      model: 'claude-haiku-4-5',
+      task: 'describe_image',
+      messages: [{ role: 'user', content: 'Descreva a imagem.', images: [{ mediaType: 'image/jpeg', data: 'QUJD' }] }],
+    })
+    const params = (create.mock.calls[0] as unknown as [{ messages: Array<{ content: unknown }> }])[0]
+    expect(params.messages[0]!.content).toEqual([
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } },
+      { type: 'text', text: 'Descreva a imagem.' },
+    ])
+  })
 })

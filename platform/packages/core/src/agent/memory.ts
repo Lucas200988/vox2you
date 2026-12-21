@@ -2,6 +2,7 @@ import type { Db, DbTx } from '@vox/db'
 import { truncate } from '@vox/shared'
 import type { MemorySnapshot } from './types.js'
 import { NotFoundError } from '../errors.js'
+import { countObjectionAttempts } from '../handoff/rules.js'
 import type { LLMProvider } from '../providers/llm.js'
 import { PromptRegistry } from '../prompts/registry.js'
 
@@ -31,8 +32,15 @@ export async function loadMemory(
   })
   if (!conversation) throw new NotFoundError('Conversation', conversationId)
 
-  const [recent, inboundCount, outboundCount, appointmentsCount, lastRuns, upcomingAppointment] =
-    await Promise.all([
+  const [
+    recent,
+    inboundCount,
+    outboundCount,
+    appointmentsCount,
+    lastRuns,
+    answeredRuns,
+    upcomingAppointment,
+  ] = await Promise.all([
       db.message.findMany({
         where: { conversationId },
         orderBy: { createdAt: 'desc' },
@@ -60,6 +68,12 @@ export async function loadMemory(
         take: 3,
         select: { decision: true },
       }),
+      db.agentRun.findMany({
+        where: { conversationId, kind: { in: ['reply', 'playground'] }, decision: 'reply' },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+        select: { classification: true },
+      }),
       conversation.leadId
         ? db.appointment.findFirst({
             where: {
@@ -72,6 +86,7 @@ export async function loadMemory(
           })
         : Promise.resolve(null),
     ])
+  const objections = countObjectionAttempts(answeredRuns)
   let consecutiveBlockedRuns = 0
   for (const r of lastRuns) {
     if (r.decision === 'blocked') consecutiveBlockedRuns++
@@ -136,6 +151,8 @@ export async function loadMemory(
     appointmentsCount,
     upcomingAppointment,
     consecutiveBlockedRuns,
+    objectionAttempts: objections.attempts,
+    priceAsks: objections.priceAsks,
     optedOut: conversation.contact.consents.some((c) => c.status === 'opted_out'),
   }
 }

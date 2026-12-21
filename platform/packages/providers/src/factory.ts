@@ -11,6 +11,7 @@ import { MockMessagingProvider } from './messaging/mock.js'
 import { EvolutionProvider, type EvolutionGatewayConfig } from './messaging/evolution.js'
 import { OpenAIWhisperProvider } from './stt/openai-whisper.js'
 import { MockSttProvider } from './stt/mock.js'
+import { OpenAIRealtimeTtsProvider } from './tts/openai-realtime.js'
 import { InternalCalendarProvider } from './calendar/internal.js'
 import { GoogleCalendarProvider } from './calendar/google.js'
 import { S3StorageProvider } from './storage/s3.js'
@@ -27,6 +28,8 @@ export interface ProviderEnv {
   LLM_PROVIDER?: string
   ANTHROPIC_API_KEY?: string
   OPENAI_API_KEY?: string
+  /** Realtime model used for voice replies (default gpt-realtime-2.1-mini) */
+  OPENAI_TTS_MODEL?: string
   LLM_MODEL_FAST?: string
   LLM_MODEL_SMART?: string
   LLM_MODEL_EVAL?: string
@@ -233,6 +236,11 @@ export function createProvidersFromEnv(
     stt = new MockSttProvider()
   }
 
+  // Voice replies (same OpenAI key; the unit can switch them off in Configurações → Agente)
+  const tts: Providers['tts'] = env.OPENAI_API_KEY
+    ? new OpenAIRealtimeTtsProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_TTS_MODEL ? { model: env.OPENAI_TTS_MODEL } : {}) })
+    : undefined
+
   // Calendar
   let calendar: Providers['calendar']
   if ((env.CALENDAR_PROVIDER ?? 'internal') === 'google' && env.GOOGLE_SERVICE_ACCOUNT_JSON)
@@ -341,6 +349,7 @@ export function createProvidersFromEnv(
     messaging,
     messagingFor,
     stt,
+    ...(tts ? { tts } : {}),
     calendar,
     storage,
     trace,

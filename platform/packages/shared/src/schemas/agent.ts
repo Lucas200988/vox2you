@@ -79,6 +79,11 @@ export const GenerationSchema = z.object({
   usedSources: z.array(z.string()).default([]),
   confidence: z.number().min(0).max(1).default(0.7),
   nextBestAction: z.string().optional(),
+  /** One emoji reacted onto the customer's last message (WhatsApp reaction); omit most of the time */
+  reaction: z
+    .string()
+    .optional()
+    .describe('Opcional: um único emoji para reagir à última mensagem do cliente. Omita na maioria das vezes.'),
 })
 export type Generation = z.infer<typeof GenerationSchema>
 

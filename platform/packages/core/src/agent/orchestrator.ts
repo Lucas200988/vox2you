@@ -33,7 +33,7 @@ import { LeadService } from '../crm/lead-service.js'
 import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
 import { planFollowUp } from '../followup/planner.js'
-import { evaluateHandoff } from '../handoff/rules.js'
+import { evaluateHandoff, isObjection, stillOvercoming } from '../handoff/rules.js'
 import { KnowledgeSearchService } from '../knowledge/search-service.js'
 import { PromptRegistry } from '../prompts/registry.js'
 import { SalesBrainService } from '../sales-brain/service.js'
@@ -637,9 +637,25 @@ export class AgentOrchestrator {
     ctx.stageSuggestion = stage
   }
 
+  /** The customer is objecting and the agent still has attempts left before a consultant takes over. */
+  private overcoming(ctx: AgentContext): boolean {
+    return stillOvercoming({
+      objection: Boolean(ctx.objection),
+      objectionAttempts: ctx.memory.objectionAttempts,
+      rules: ctx.settings.handoffRules,
+    })
+  }
+
   private checkHandoff(ctx: AgentContext): boolean {
     const c = ctx.classification!
+    // asking the price again after the visit was offered is resistance to the visit, like any objection
+    const objection = isObjection(c) || (c.intent === 'price_request' && ctx.memory.priceAsks > 0)
+    const limit = ctx.settings.handoffRules.onObjectionAttempts ?? 0
+    ctx.objection =
+      objection && limit > 0 ? { attempt: ctx.memory.objectionAttempts + 1, limit } : null
     const decision = evaluateHandoff({
+      objection,
+      objectionAttempts: ctx.memory.objectionAttempts,
       classification: c,
       text: ctx.text,
       confidence: c.confidence,
@@ -805,6 +821,10 @@ export class AgentOrchestrator {
           `ATENÇÃO: a resposta anterior foi rejeitada pela validação: ${feedback.map((i) => i.message).join('; ')}. Reescreva corrigindo esses pontos e sem citar valores/horários que não estejam no catálogo.`,
         ]
       : []
+    if (ctx.objection) hints.push(objectionHint(ctx.objection.attempt, ctx.objection.limit))
+    const inbound = await this.inboundMessage(ctx)
+    if (ctx.settings.reactions && inbound?.providerMessageId) hints.push(REACTION_HINT)
+    if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
     const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
     const model =
       ctx.classification &&
@@ -875,7 +895,8 @@ export class AgentOrchestrator {
         ctx.classification &&
         COMMERCIAL_INTENTS.has(ctx.classification.intent)
       ) {
-        if (ctx.settings.handoffRules.onLowConfidence) {
+        // while the agent is still working an objection, an unsure reply is sent, not handed off
+        if (ctx.settings.handoffRules.onLowConfidence && !this.overcoming(ctx)) {
           ctx.decision = 'handoff'
           ctx.decisionReason = 'low_confidence'
           ctx.handoffReason = `Baixa confiança na resposta (${ctx.confidence.toFixed(2)})`
@@ -1160,6 +1181,8 @@ export class AgentOrchestrator {
         continue
       }
       if (action.type === 'handoff') {
+        // the model may not give up on an objection early: the system hands off after the last attempt
+        if (this.overcoming(ctx)) continue
         ctx.decision = 'handoff'
         ctx.handoffReason = action.reason
         ctx.decisionReason = 'agent_requested_handoff'
@@ -1167,6 +1190,108 @@ export class AgentOrchestrator {
       kept.push(action)
     }
     ctx.actions = kept
+  }
+
+  /** The message that triggered the run: its type decides a voice reply, its provider id anchors a reaction. */
+  private async inboundMessage(ctx: AgentContext): Promise<AgentContext['inbound']> {
+    if (ctx.inbound !== undefined) return ctx.inbound
+    const id = ctx.input.inboundMessageId
+    ctx.inbound = id
+      ? await this.deps.db.message.findUnique({
+          where: { id },
+          select: { type: true, providerMessageId: true },
+        })
+      : null
+    return ctx.inbound
+  }
+
+  /** Voice note in → voice note out, when the unit keeps it on and a voice provider is configured. */
+  private voiceWanted(ctx: AgentContext, inbound: AgentContext['inbound']): boolean {
+    return Boolean(
+      ctx.settings.voiceReplies &&
+      inbound?.type === 'audio' &&
+      this.deps.providers.tts &&
+      !ctx.input.dryRun,
+    )
+  }
+
+  /**
+   * Speaks the reply and sends it as a voice note. Returns false (caller sends text) when the reply
+   * has something to tap or keep (link, booking confirmation), the channel has no voice notes, or
+   * the voice model did not read the text as written.
+   */
+  private async sendVoiceReply(
+    ctx: AgentContext,
+    messaging: MessagingProvider,
+    to: string,
+    messageId: string,
+  ): Promise<boolean> {
+    const { db, providers, logger } = this.deps
+    const reply = ctx.finalReply ?? ''
+    if (!providers.tts || !messaging.sendVoice) return false
+    if (ctx.sendVisitLocation || /https?:\/\/|www\./i.test(reply)) return false
+    const spoken = toSpeechText(reply)
+    if (spoken.length < 2) return false
+    try {
+      const speech = await providers.tts.synthesize({
+        text: spoken,
+        voice: ctx.settings.voiceName,
+        language: ctx.settings.language,
+      })
+      ctx.usage.costUsd += speech.costUsd ?? 0
+      if (speech.transcript && wordOverlap(spoken, speech.transcript) < 0.7) {
+        logger.warn({ messageId, said: speech.transcript.slice(0, 200) }, 'voice reply drifted from the text; sending text')
+        return false
+      }
+      const sent = await messaging.sendVoice({
+        to,
+        audio: speech.audio,
+        mimeType: speech.mimeType,
+        ...(speech.durationSec ? { durationSec: speech.durationSec } : {}),
+      })
+      await db.message.update({
+        where: { id: messageId },
+        data: {
+          type: 'audio',
+          transcript: reply,
+          status: 'sent',
+          sentAt: new Date(),
+          providerMessageId: sent.providerMessageId,
+        },
+      })
+      // keep the audio so the CRM can play what the lead heard (best effort)
+      const key = `media/${ctx.input.tenantId}/${messageId}.wav`
+      await providers.storage
+        .put(key, speech.audio, speech.mimeType)
+        .then(() =>
+          db.attachment.create({
+            data: {
+              tenantId: ctx.input.tenantId,
+              messageId,
+              kind: 'audio',
+              storageKey: key,
+              mimeType: speech.mimeType,
+              sizeBytes: speech.audio.length,
+              durationSec: speech.durationSec ?? null,
+            },
+          }),
+        )
+        .catch((err) => logger.warn({ err, messageId }, 'voice reply storage failed'))
+      return true
+    } catch (err) {
+      logger.warn({ err, messageId }, 'voice reply failed; sending text')
+      return false
+    }
+  }
+
+  /** Emoji on the customer's message, before the reply. Best effort: never blocks the answer. */
+  private async sendReaction(ctx: AgentContext, messaging: MessagingProvider, to: string) {
+    const emoji = ctx.settings.reactions ? firstEmoji(ctx.generation?.reaction) : null
+    const inbound = await this.inboundMessage(ctx)
+    if (!emoji || !inbound?.providerMessageId || !messaging.sendReaction) return
+    await messaging
+      .sendReaction({ to, providerMessageId: inbound.providerMessageId, emoji })
+      .catch((err) => this.deps.logger.warn({ err }, 'reaction failed'))
   }
 
   private async send(ctx: AgentContext): Promise<string | null> {
@@ -1206,11 +1331,17 @@ export class AgentOrchestrator {
         : providers.messaging
     try {
       const to = identity?.externalId ?? (m.contact.phone ?? '').replace(/^\+/, '')
-      const sent = await messaging.sendText({ to, text: ctx.finalReply })
-      await db.message.update({
-        where: { id: message.id },
-        data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
-      })
+      await this.sendReaction(ctx, messaging, to)
+      const spoke =
+        this.voiceWanted(ctx, await this.inboundMessage(ctx)) &&
+        (await this.sendVoiceReply(ctx, messaging, to, message.id))
+      if (!spoke) {
+        const sent = await messaging.sendText({ to, text: ctx.finalReply })
+        await db.message.update({
+          where: { id: message.id },
+          data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
+        })
+      }
       if (ctx.sendVisitLocation) await this.sendUnitLocation(ctx, messaging, to)
     } catch (err) {
       await db.message.update({
@@ -1677,6 +1808,68 @@ export class AgentOrchestrator {
   }
 }
 
+/** What changes from one attempt to the next, so the agent never repeats the same argument. */
+export function objectionHint(attempt: number, limit: number): string {
+  const n = Math.min(attempt, limit)
+  const head = `OBJEÇÃO: esta é a sua tentativa ${n} de ${limit} de contornar. Você mesma resolve, com alegria e sem pressão; NÃO ofereça consultor humano e NÃO use a ação handoff (o sistema transfere sozinho se a pessoa continuar resistindo depois da última tentativa).`
+  const step =
+    n >= limit
+      ? 'Última tentativa: seja sincera e leve. Reconheça o que a pessoa disse, diga que o "não" dela é tão bem-vindo quanto o "sim", pergunte o que falta para ela se sentir à vontade em vir e faça um último convite simples, com 2 horários novos. Use um argumento que ainda não usou.'
+      : n === 1
+        ? 'Primeira tentativa: acolha em 1 frase, descubra o motivo real se ele não estiver claro (ex.: "o que seria exatamente essa falta de tempo?") e responda com o argumento do <sales_brain> para essa objeção, terminando com 2 horários.'
+        : 'Mude o ângulo, não repita o argumento anterior: ligue a visita ao que a própria pessoa contou ("você mesmo comentou que…"), mostre que o risco é zero (sem custo, sem compromisso de matrícula, rápido, no horário que ela escolher) e ofereça 2 horários diferentes dos já recusados.'
+  return `${head} ${step}`
+}
+
+const REACTION_HINT =
+  'REAÇÃO (opcional): você pode preencher o campo "reaction" com UM único emoji para reagir à última mensagem do cliente, como uma pessoa faria no WhatsApp. Use só quando for natural: ele agradece (🙏 ou ❤️), conta uma conquista ou boa notícia (👏 ou 🎉), confirma presença ou horário (👍), manda uma foto simpática (😍). Na maioria das mensagens, deixe o campo vazio. Nunca reaja com emoji alegre a reclamação, dúvida séria, problema ou assunto triste. A reação não substitui a resposta.'
+
+const VOICE_HINT =
+  'RESPOSTA EM ÁUDIO: o cliente mandou um áudio e a sua resposta será gravada em voz e enviada como áudio. Escreva como se estivesse falando: frases curtas e naturais, tom alegre e acolhedor, sem emojis, sem asteriscos, sem listas, sem abreviações e sem links. Horários e datas por extenso, do jeito que se fala.'
+
+/** Reply text → what should be spoken: no markdown marks, emojis or stray symbols. */
+export function toSpeechText(text: string): string {
+  return text
+    .replace(/[*_~`]/g, '')
+    .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u{FE0F}|\u{200D}/gu, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n+ ?/g, '\n')
+    .trim()
+}
+
+/** First emoji of the model's reaction field (it sometimes adds text around it), or null. */
+export function firstEmoji(value: string | undefined | null): string | null {
+  if (!value) return null
+  const m = value.match(
+    /\p{Extended_Pictographic}(?:\u{FE0F}|\p{Emoji_Modifier}|\u{200D}\p{Extended_Pictographic}\u{FE0F}?)*/u,
+  )
+  return m ? m[0] : null
+}
+
+/** Share of the expected words that the voice model actually said (0..1), accents and punctuation ignored. */
+export function wordOverlap(expected: string, said: string): number {
+  const words = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+  const want = words(expected)
+  if (!want.length) return 1
+  const have = new Map<string, number>()
+  for (const w of words(said)) have.set(w, (have.get(w) ?? 0) + 1)
+  let hit = 0
+  for (const w of want) {
+    const n = have.get(w) ?? 0
+    if (n > 0) {
+      hit++
+      have.set(w, n - 1)
+    }
+  }
+  return hit / want.length
+}
+
 /** Injected into the system prompt via mode_hints, so it applies to every prompt version, including already-seeded ones. */
 /**
  * True when the latest customer messages answer a question the agent just asked: the last outbound
@@ -1704,7 +1897,11 @@ export function sdrModeRules(visitLabel: string): string {
     '- Faça descoberta (dor, objetivo, contexto) só o suficiente para gerar valor e personalizar o convite; o diagnóstico completo acontece na visita.',
     '- Conexão: nas primeiras mensagens, reaja ao que a pessoa escreveu usando 1 palavra dela e normalize a dor ("é mais comum do que parece"); só então faça 1 pergunta.',
     '- Descoberta em camadas, 1 pergunta por vez: situação → o que acontece na hora → impacto → como seria o ideal. Antes de convidar, resuma em 1 frase o que ouviu ("Entendi: você quer X") e conecte isso à visita.',
-    '- Objeções: acolha em 1 frase, descubra a objeção real se não estiver clara (1 pergunta) e responda com o argumento do <sales_brain>, terminando com 2 horários. Nunca discuta e nunca cite preço ou duração. Se a mesma objeção voltar depois de tratada, ofereça um consultor humano (ação handoff) em vez de insistir.',
+    '- JEITO VOX DE ATENDER: alegria e excelência. Escreva com energia e sorriso na voz, comemore o que a pessoa compartilha ("Que demais!", "Adorei saber disso!"), chame pelo primeiro nome quando souber, agradeça, responda tudo o que ela perguntou com capricho e nunca seja seca, fria ou burocrática. Ela precisa sentir que foi muito bem atendida, mesmo que não agende.',
+    '- Objeções à visita (preço, falta de tempo, "vou pensar", distância, "prefiro online", "preciso falar com alguém"): contornar é trabalho SEU. Acolha em 1 frase, descubra o motivo real se não estiver claro (1 pergunta) e responda com o argumento do <sales_brain>, terminando com 2 horários. Nunca discuta, nunca cite preço ou duração de curso e nunca repita o mesmo argumento: a cada nova resistência, mude o ângulo. Você tem até 3 tentativas; não ofereça consultor humano por causa de objeção (o sistema transfere sozinho depois da terceira).',
+    '- Formato da visita: prefira sempre presencial. Se pedirem online, diga com leveza que a grande maioria dos alunos prefere vir, porque gosta de conhecer onde vai estudar, a estrutura e o palco, e ofereça 2 horários presenciais.',
+    '- Decisor: se a decisão envolver mais alguém (cônjuge, pais, sócio, gestor), convide essa pessoa para vir junto, porque é difícil repassar depois com a mesma clareza o que será mostrado lá.',
+    '- Compromisso: ao confirmar o horário, reforce que a visita não tem custo nem compromisso de matrícula e que o único compromisso é com o horário combinado, porque ele fica reservado para ela.',
     '- "Me manda as informações por aqui": aceite com leveza, explique que o programa certo se define na visita e ofereça o endereço e 2 horários. Não envie grade, preço nem lista de produtos.',
     '- Nos exemplos do <sales_brain>, "[opção 1]" e "[opção 2]" marcam o lugar de horários reais da lista de horários disponíveis: troque pelos horários, nunca escreva os colchetes.',
     `- Convide cedo: assim que entender minimamente o objetivo da pessoa (1 ou 2 trocas), ou na hora se ela já mostrar interesse, convide para a ${visitLabel} conectando com o que ela disse (ex.: "lá a gente faz um diagnóstico da sua comunicação e te mostra o caminho para [objetivo dela]").`,
@@ -1713,7 +1910,7 @@ export function sdrModeRules(visitLabel: string): string {
     '- Se nenhum dos horários servir, pergunte o melhor dia/período e ofereça 2 horários NOVOS da lista, os mais próximos do que ela pediu (nunca repita os já recusados). Se a pessoa hesitar ("vou ver", "depois te falo", "sem tempo"), acolha, reforce o que ela ganha com a visita para o objetivo dela e proponha um horário alternativo ou um período mais fácil; sem pressão e sem inventar vantagens.',
     '- Se perguntarem onde fica, horário de funcionamento ou como é a visita, responda com os "Dados da unidade" e emende o convite com 2 horários.',
     '- Ao a pessoa escolher um horário, use a ação book_appointment com o iso exato e responda só com uma frase curta e calorosa (se ainda não souber o primeiro nome dela, pergunte depois de confirmar). O sistema anexa a confirmação completa com data, endereço, mapa e orientações. Não retome a venda depois de agendar.',
-    '- Se a pessoa recusar a visita mais de uma vez ou exigir preço por mensagem, ofereça conversar com um consultor humano (ação handoff com reason "insiste em preço por mensagem").',
+    '- Só use a ação handoff quando a pessoa pedir claramente para falar com um atendente ou quando houver reclamação; nunca por objeção ou por insistência em preço.',
     '- Não use a ação recommend_product na resposta ao cliente; o programa é definido na visita.',
   ].join('\n')
 }

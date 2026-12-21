@@ -214,6 +214,13 @@ export const AgentSettingsInputSchema = z.object({
   handoffRules: z.record(z.string(), z.unknown()).optional(),
   businessHours: z.record(z.string(), z.unknown()).optional(),
   outOfHoursMessage: z.string().nullable().optional(),
+  /** Answer with a voice note when the customer sent a voice note */
+  voiceReplies: z.boolean().optional(),
+  voiceName: z.string().min(2).max(20).optional(),
+  /** Look at photos the customer sends (one short description per photo) */
+  imageUnderstanding: z.boolean().optional(),
+  /** Let the agent react with an emoji to the customer's message, now and then */
+  reactions: z.boolean().optional(),
 })
 
 export const CopilotRequestSchema = z.object({

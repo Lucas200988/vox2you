@@ -306,7 +306,11 @@ function Bubble({
   onFeedback: (rating: 1 | -1) => void
 }) {
   const out = m.direction === 'outbound'
-  const body = m.text ?? m.transcript ?? `[${m.type}]`
+  // a photo shows its caption (if any) and what the agent saw in it
+  const body =
+    m.type === 'image' && m.transcript
+      ? [m.text, m.transcript].filter(Boolean).join('\n')
+      : (m.text ?? m.transcript ?? `[${m.type}]`)
   const StatusIcon =
     m.status === 'read'
       ? CheckCheck
@@ -334,7 +338,12 @@ function Bubble({
               out ? 'text-white/80' : 'text-muted',
             )}
           >
-            <Mic className="h-3 w-3" /> Áudio transcrito
+            <Mic className="h-3 w-3" /> {out ? 'Enviado em áudio' : 'Áudio transcrito'}
+          </p>
+        )}
+        {m.type === 'image' && m.transcript && (
+          <p className={cn('mb-1 text-[11px]', out ? 'text-white/80' : 'text-muted')}>
+            Foto: o que a agente viu
           </p>
         )}
         {m.type === 'template' && (
