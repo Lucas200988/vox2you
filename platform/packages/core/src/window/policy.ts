@@ -17,6 +17,22 @@ export function isSessionWindowOpen(
   return hoursBetween(lastInboundAt, now) < WHATSAPP_SESSION_WINDOW_HOURS
 }
 
+/**
+ * Last moment an automatic free-form message should go out for this conversation (the window end
+ * minus a safety margin), or null when the channel has no window.
+ */
+export function sessionWindowDeadline(
+  channelKind: string,
+  lastInboundAt: Date | null | undefined,
+  marginMinutes = 30,
+): Date | null {
+  if (!(WINDOWED_CHANNEL_KINDS as readonly string[]).includes(channelKind)) return null
+  if (!lastInboundAt) return null
+  return new Date(
+    lastInboundAt.getTime() + WHATSAPP_SESSION_WINDOW_HOURS * 36e5 - marginMinutes * 60000,
+  )
+}
+
 export function sessionWindowRemainingMinutes(
   lastInboundAt: Date | null | undefined,
   now = new Date(),

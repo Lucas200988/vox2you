@@ -461,6 +461,11 @@ function FollowUpTab() {
   if (!p) return <p className="text-sm text-muted">Carregando…</p>
   return (
     <Card title="Política de follow-up">
+      <p className="mb-3 text-sm text-muted">
+        Quando o lead para de responder, a agente retoma a conversa poucas horas depois e manda uma
+        última mensagem antes de a janela de 24h do WhatsApp fechar. Sem resposta, o lead vira uma
+        tarefa de ligação para o consultor.
+      </p>
       <div className="grid gap-3 md:grid-cols-3">
         <Field label="Máx. por semana">
           <Input
@@ -476,7 +481,7 @@ function FollowUpTab() {
             onChange={(e) => setP({ ...p, minHoursBetween: Number(e.target.value) })}
           />
         </Field>
-        <Field label="Máx. tentativas por lead">
+        <Field label="Máx. retomadas seguidas sem resposta">
           <Input
             type="number"
             value={p.maxAttempts}
