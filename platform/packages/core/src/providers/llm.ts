@@ -1,6 +1,15 @@
+export interface LLMImage {
+  /** image/jpeg | image/png | image/gif | image/webp */
+  mediaType: string
+  /** base64, no data: prefix */
+  data: string
+}
+
 export interface LLMMessage {
   role: 'user' | 'assistant'
   content: string
+  /** Pictures shown to the model together with this (user) message */
+  images?: LLMImage[]
 }
 
 export interface LLMToolDefinition {

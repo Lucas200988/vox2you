@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { DownloadedMedia, InboundEvent, MessagingProvider, OutboundInteractive, OutboundLocation, OutboundMedia, OutboundTemplate, OutboundText, ProviderTemplate, SendResult } from '@vox/core'
+import type { DownloadedMedia, InboundEvent, MessagingProvider, OutboundInteractive, OutboundLocation, OutboundMedia, OutboundReaction, OutboundTemplate, OutboundText, ProviderTemplate, SendResult } from '@vox/core'
 import { ProviderError } from '@vox/core'
 
 export interface MetaCloudConfig {
@@ -97,6 +97,10 @@ export class MetaCloudApiProvider implements MessagingProvider {
 
   async sendLocation(msg: OutboundLocation): Promise<SendResult> {
     return this.post({ messaging_product: 'whatsapp', to: msg.to, type: 'location', location: { latitude: msg.latitude, longitude: msg.longitude, ...(msg.name ? { name: msg.name } : {}), ...(msg.address ? { address: msg.address } : {}) } })
+  }
+
+  async sendReaction(msg: OutboundReaction): Promise<SendResult> {
+    return this.post({ messaging_product: 'whatsapp', recipient_type: 'individual', to: msg.to, type: 'reaction', reaction: { message_id: msg.providerMessageId, emoji: msg.emoji } })
   }
 
   async sendMedia(msg: OutboundMedia): Promise<SendResult> {

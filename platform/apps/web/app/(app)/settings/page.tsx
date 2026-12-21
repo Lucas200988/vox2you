@@ -71,6 +71,10 @@ interface AgentSettings {
   maxQuestionsPerReply: number
   minConfidence: number
   autoStageTransitions: boolean
+  voiceReplies: boolean
+  voiceName: string
+  imageUnderstanding: boolean
+  reactions: boolean
   handoffRules: Record<string, unknown> & { keywords?: string[] }
   outOfHoursMessage: string | null
   businessHours: Array<{ weekday: number; start: string; end: string }>
@@ -217,6 +221,40 @@ function AgentTab() {
               label="Mover estágio automaticamente (senão, apenas sugere)"
             />
           </div>
+          <div className="md:col-span-2 space-y-2 rounded-md border p-3">
+            <p className="text-sm font-medium">Áudio, fotos e reações</p>
+            <Toggle
+              checked={s.voiceReplies}
+              onChange={(v) => setS({ ...s, voiceReplies: v })}
+              label="Responder em áudio quando o cliente mandar áudio"
+            />
+            {s.voiceReplies && (
+              <Field
+                label="Voz"
+                hint="Vozes da OpenAI. Links, endereços e confirmações de agendamento continuam indo em texto."
+              >
+                <Select
+                  value={s.voiceName}
+                  onChange={(e) => setS({ ...s, voiceName: e.target.value })}
+                >
+                  <option value="marin">Marin (recomendada)</option>
+                  <option value="coral">Coral</option>
+                  <option value="shimmer">Shimmer</option>
+                  <option value="sage">Sage</option>
+                </Select>
+              </Field>
+            )}
+            <Toggle
+              checked={s.imageUnderstanding}
+              onChange={(v) => setS({ ...s, imageUnderstanding: v })}
+              label="Entender fotos que o cliente envia"
+            />
+            <Toggle
+              checked={s.reactions}
+              onChange={(v) => setS({ ...s, reactions: v })}
+              label="Reagir com emoji às mensagens do cliente (de vez em quando)"
+            />
+          </div>
           <div className="md:col-span-2">
             <Field label="Mensagem fora do horário (opcional)">
               <Textarea
@@ -267,6 +305,18 @@ function AgentTab() {
               label={label!}
             />
           ))}
+          <Field
+            label="Tentativas de contornar objeção antes do handoff"
+            hint="A agente tenta contornar sozinha esse número de vezes; só depois o consultor assume. 0 = transferir como antes."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={6}
+              value={Number(rules['onObjectionAttempts'] ?? 3)}
+              onChange={(e) => setRule('onObjectionAttempts', Number(e.target.value))}
+            />
+          </Field>
           <Field label="Falhas consecutivas antes do handoff">
             <Input
               type="number"
@@ -316,6 +366,10 @@ function AgentTab() {
               maxQuestionsPerReply: s.maxQuestionsPerReply,
               minConfidence: s.minConfidence,
               autoStageTransitions: s.autoStageTransitions,
+              voiceReplies: s.voiceReplies,
+              voiceName: s.voiceName,
+              imageUnderstanding: s.imageUnderstanding,
+              reactions: s.reactions,
               handoffRules: s.handoffRules,
               outOfHoursMessage: s.outOfHoursMessage,
               businessHours: { rules: s.businessHours },

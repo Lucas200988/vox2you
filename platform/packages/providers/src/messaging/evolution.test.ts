@@ -417,4 +417,18 @@ describe('EvolutionGateway', () => {
       profileName: 'VOX2you',
     })
   })
+  it('sends a voice note as base64 for the gateway to convert, and reacts by message key', async () => {
+    const f = fakeFetch([{ body: { key: { id: 'VOICE1' } } }, { body: { key: { id: 'REACT1' } } }, { body: { key: { id: 'REACT2' } } }])
+    const p = new EvolutionProvider({ baseUrl: 'http://evo', apiKey: 'k', instance: 'vox-1', fetchImpl: f.impl, minSendIntervalMs: 0 })
+    const audio = Buffer.from('RIFFfake')
+    expect((await p.sendVoice({ to: '+5565999998888', audio, mimeType: 'audio/wav' })).providerMessageId).toBe('VOICE1')
+    expect(f.calls[0]!.url).toBe('http://evo/message/sendWhatsAppAudio/vox-1')
+    expect(JSON.parse(String(f.calls[0]!.init.body))).toMatchObject({ number: '5565999998888', audio: audio.toString('base64'), encoding: true })
+
+    await p.sendReaction({ to: '5565999998888', providerMessageId: '3EB0IN', emoji: '👏' })
+    expect(f.calls[1]!.url).toBe('http://evo/message/sendReaction/vox-1')
+    expect(JSON.parse(String(f.calls[1]!.init.body))).toEqual({ key: { id: '3EB0IN', remoteJid: '5565999998888@s.whatsapp.net', fromMe: false }, reaction: '👏' })
+    await p.sendReaction({ to: 'lid:123456', providerMessageId: 'X', emoji: '👍' })
+    expect((JSON.parse(String(f.calls[2]!.init.body)) as { key: { remoteJid: string } }).key.remoteJid).toBe('123456@lid')
+  })
 })

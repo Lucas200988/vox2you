@@ -104,7 +104,16 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const unit = await db.unit.findFirst({ where: { id: unitId, tenantId: req.auth!.tenantId } })
       if (!unit) throw new NotFoundError('Unit', unitId)
       const body = req.body as z.infer<typeof AgentSettingsInputSchema>
-      const { salesMode, visitLabel, visitInstructions, ...columns } = body
+      const {
+        salesMode,
+        visitLabel,
+        visitInstructions,
+        voiceReplies,
+        voiceName,
+        imageUnderstanding,
+        reactions,
+        ...columns
+      } = body
       // salesMode / visitLabel / visitInstructions live in the `extra` JSON column; merge so other extra keys survive
       const current = await db.agentSettings.findUnique({
         where: { unitId },
@@ -115,6 +124,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         ...(salesMode !== undefined ? { salesMode } : {}),
         ...(visitLabel !== undefined ? { visitLabel } : {}),
         ...(visitInstructions !== undefined ? { visitInstructions } : {}),
+        ...(voiceReplies !== undefined ? { voiceReplies } : {}),
+        ...(voiceName !== undefined ? { voiceName } : {}),
+        ...(imageUnderstanding !== undefined ? { imageUnderstanding } : {}),
+        ...(reactions !== undefined ? { reactions } : {}),
       } as Prisma.InputJsonValue
       const data = {
         ...columns,

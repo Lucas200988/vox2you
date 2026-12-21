@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Classification } from '@vox/shared'
-import { evaluateHandoff } from './rules.js'
+import { countObjectionAttempts, evaluateHandoff, isObjection } from './rules.js'
 import { DEFAULT_HANDOFF_RULES } from '../settings/agent-settings.js'
 
 const c = (over: Partial<Classification> = {}): Classification => ({ intent: 'info_request', secondaryIntents: [], sentiment: 'neutral', urgency: 'low', signals: [], profileType: 'unknown', needsKnowledge: false, needsCatalog: false, needsCalendar: false, requestsHuman: false, isEmotional: false, mentionsProducts: [], confidence: 0.9, ...over })
@@ -33,5 +33,30 @@ describe('evaluateHandoff', () => {
   })
   it('honors disabled rules', () => {
     expect(evaluateHandoff({ ...base, classification: c({ requestsHuman: true }), rules: { ...DEFAULT_HANDOFF_RULES, onHumanRequest: false } }).handoff).toBe(false)
+  })
+  it('lets the agent work an objection three times before a consultant takes over', () => {
+    const objection = { ...base, classification: c({ intent: 'objection', signals: ['price_objection'] }), signals: ['price_objection'], objection: true }
+    expect(evaluateHandoff({ ...objection, objectionAttempts: 0 }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...objection, objectionAttempts: 2 }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...objection, objectionAttempts: 3 }).code).toBe('objection_unresolved')
+    // a discount request or an unsure classification is still the agent's to handle while attempts remain
+    expect(evaluateHandoff({ ...objection, text: 'tem desconto?', signals: ['discount_request'], objectionAttempts: 1 }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...objection, confidence: 0.2, objectionAttempts: 1 }).handoff).toBe(false)
+    // asking for a person or complaining is never held back
+    expect(evaluateHandoff({ ...objection, classification: c({ intent: 'objection', requestsHuman: true }), objectionAttempts: 0 }).code).toBe('human_request')
+    // 0 keeps the previous behaviour
+    const off = { ...DEFAULT_HANDOFF_RULES, onObjectionAttempts: 0 }
+    expect(evaluateHandoff({ ...objection, rules: off, text: 'tem desconto?', objectionAttempts: 0 }).code).toBe('discount_request')
+    expect(evaluateHandoff({ ...objection, rules: off, objectionAttempts: 9 }).handoff).toBe(false)
+  })
+  it('counts answered objections; the first price question is not one, repeats are', () => {
+    expect(isObjection({ intent: 'objection', signals: [] })).toBe(true)
+    expect(isObjection({ intent: 'info_request', signals: ['time_objection'] })).toBe(true)
+    expect(isObjection({ intent: 'price_request', signals: [] })).toBe(false)
+    expect(isObjection(null)).toBe(false)
+    const run = (intent: string, signals: string[] = []) => ({ classification: { intent, signals } })
+    expect(countObjectionAttempts([run('price_request')])).toEqual({ attempts: 0, priceAsks: 1 })
+    expect(countObjectionAttempts([run('greeting'), run('price_request'), run('price_request'), run('objection'), run('info_request', ['later'])])).toEqual({ attempts: 3, priceAsks: 2 })
+    expect(countObjectionAttempts([{ classification: null }])).toEqual({ attempts: 0, priceAsks: 0 })
   })
 })

@@ -9,6 +9,8 @@ export interface HandoffRules {
   onB2BComplex: boolean
   onLowConfidence: boolean
   onRepeatedFailures: number // consecutive blocked runs before handoff
+  /** Objections the agent tries to overcome itself before a consultant takes over (0 = old behaviour) */
+  onObjectionAttempts: number
   onHighScore: number | null // score threshold to notify/assign human (0 = disabled)
   keywords: string[]
 }
@@ -21,6 +23,7 @@ export const DEFAULT_HANDOFF_RULES: HandoffRules = {
   onB2BComplex: true,
   onLowConfidence: true,
   onRepeatedFailures: 2,
+  onObjectionAttempts: 3,
   onHighScore: null,
   keywords: [],
 }
@@ -50,7 +53,17 @@ export interface ResolvedAgentSettings {
   language: string
   /** Run the LLM verifier on commercial replies (extra cost). From AgentSettings.extra.llmVerify */
   extraLlmVerify?: boolean
+  /** Customer sent a voice note → reply with one (falls back to text). extra.voiceReplies, default on */
+  voiceReplies: boolean
+  /** OpenAI voice id (marin, coral, shimmer, sage…) */
+  voiceName: string
+  /** Describe photos the customer sends so the agent can use them. extra.imageUnderstanding, default on */
+  imageUnderstanding: boolean
+  /** Occasional emoji reaction on the customer's message. extra.reactions, default on */
+  reactions: boolean
 }
+
+export const DEFAULT_VOICE = 'marin'
 
 export async function loadAgentSettings(
   db: Db | DbTx,
@@ -75,6 +88,10 @@ export async function loadAgentSettings(
       salesMode?: SalesMode
       visitLabel?: string
       visitInstructions?: string | null
+      voiceReplies?: boolean
+      voiceName?: string
+      imageUnderstanding?: boolean
+      reactions?: boolean
     } | null) ?? {}
   return {
     unitId,
@@ -95,5 +112,9 @@ export async function loadAgentSettings(
     outOfHoursMessage: row?.outOfHoursMessage ?? null,
     language: row?.language ?? 'pt-BR',
     extraLlmVerify: Boolean(extra.llmVerify),
+    voiceReplies: extra.voiceReplies !== false,
+    voiceName: extra.voiceName?.trim() || DEFAULT_VOICE,
+    imageUnderstanding: extra.imageUnderstanding !== false,
+    reactions: extra.reactions !== false,
   }
 }

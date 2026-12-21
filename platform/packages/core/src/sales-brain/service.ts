@@ -44,7 +44,7 @@ export class SalesBrainService {
     if (brain.toneGuidelines.length) lines.push(`Tom: ${brain.toneGuidelines.join(' ')}`)
     if (brain.discoveryQuestions.length) lines.push(`Perguntas de descoberta (use uma por vez, só se ainda não souber a resposta): ${brain.discoveryQuestions.join(' | ')}`)
     if (brain.personas.length) lines.push(`Personas: ${brain.personas.map((p) => `${p.name}: ${p.description} → produtos: ${p.recommendedProducts.join(', ')}`).join(' || ')}`)
-    if (brain.objections.length) lines.push(`Objeções: ${brain.objections.map((o) => `[${o.key}] ${o.strategy}${o.responseHints.length ? ` Ex.: "${o.responseHints[0]}"` : ''}`).join(' || ')}`)
+    if (brain.objections.length) lines.push(`Objeções: ${brain.objections.map((o) => `[${o.key}] ${o.strategy}${o.responseHints.length ? ` Ex. (um por tentativa, nesta ordem): ${o.responseHints.slice(0, 3).map((h) => `"${h}"`).join(' / ')}` : ''}`).join(' || ')}`)
     if (brain.proofPoints.length) lines.push(`Provas: ${brain.proofPoints.join(' | ')}`)
     if (brain.stories.length) lines.push(`Histórias: ${brain.stories.join(' | ')}`)
     if (brain.commercialRules.length) lines.push(`Regras comerciais: ${brain.commercialRules.join(' | ')}`)

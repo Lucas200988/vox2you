@@ -69,7 +69,18 @@ export class AnthropicLLMProvider implements LLMProvider {
             ...(req.system ? [{ type: 'text' as const, text: req.system }] : []),
           ]
         : req.system,
-      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: req.messages.map((m) => ({
+        role: m.role,
+        content: m.images?.length
+          ? [
+              ...m.images.map((img) => ({
+                type: 'image' as const,
+                source: { type: 'base64' as const, media_type: img.mediaType as 'image/jpeg', data: img.data },
+              })),
+              { type: 'text' as const, text: m.content },
+            ]
+          : m.content,
+      })),
       metadata: req.metadata?.['runId'] ? { user_id: req.metadata['runId'] } : undefined,
     }
     if (req.temperature !== undefined && SUPPORTS_TEMPERATURE.test(req.model)) params.temperature = req.temperature

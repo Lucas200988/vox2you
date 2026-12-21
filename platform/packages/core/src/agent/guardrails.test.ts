@@ -41,6 +41,8 @@ const memory: MemorySnapshot = {
   appointmentsCount: 0,
   upcomingAppointment: null,
   consecutiveBlockedRuns: 0,
+  objectionAttempts: 0,
+  priceAsks: 0,
   optedOut: false,
 }
 
@@ -103,6 +105,16 @@ const base = {
 }
 
 describe('runGuardrails (SDR mode)', () => {
+  it('lets the playbook proofs and the visit commitment through', () => {
+    for (const reply of [
+      'Ótima pergunta! A VOX é a maior escola de oratória e comunicação do Brasil, com mais de 100 mil alunos, e o aluno sobe ao palco de 3 a 4 vezes por aula. Vem conhecer?',
+      'Faz todo sentido querer saber! Primeiro fazemos a anamnese da sua comunicação e aí o consultor te explica tudo, inclusive o investimento. A visita não tem custo nem compromisso de matrícula. Qual período fica melhor pra você?',
+      'Tirando o valor, faz sentido pra você resolver isso agora?',
+    ]) {
+      const r = runGuardrails({ ...base, salesMode: 'sdr', reply })
+      expect(r.issues.filter((i) => i.severity === 'block')).toEqual([])
+    }
+  })
   it('blocks any price, installment or discount even when it exists in the catalog', () => {
     const r = runGuardrails({
       ...base,

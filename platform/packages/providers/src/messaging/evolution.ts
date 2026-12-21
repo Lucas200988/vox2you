@@ -6,8 +6,10 @@ import type {
   OutboundInteractive,
   OutboundLocation,
   OutboundMedia,
+  OutboundReaction,
   OutboundTemplate,
   OutboundText,
+  OutboundVoice,
   ProviderTemplate,
   SendResult,
 } from '@vox/core'
@@ -279,6 +281,25 @@ export class EvolutionProvider implements MessagingProvider {
       longitude: msg.longitude,
       name: msg.name ?? '',
       address: msg.address ?? '',
+    })
+  }
+
+  /** The gateway converts the audio (WAV here) to Ogg/Opus with ffmpeg and sends it as a voice note. */
+  async sendVoice(msg: OutboundVoice): Promise<SendResult> {
+    // "recording…" shown for a moment before the note arrives
+    const delay = this.cfg.typing === false ? undefined : 1500
+    return this.send('/message/sendWhatsAppAudio', {
+      number: toNumber(msg.to),
+      audio: msg.audio.toString('base64'),
+      encoding: true,
+      ...(delay ? { delay } : {}),
+    })
+  }
+
+  async sendReaction(msg: OutboundReaction): Promise<SendResult> {
+    return this.send('/message/sendReaction', {
+      key: { id: msg.providerMessageId, remoteJid: toJid(msg.to), fromMe: false },
+      reaction: msg.emoji,
     })
   }
 
@@ -668,6 +689,12 @@ function jidUser(jid: string): string {
 function toNumber(to: string): string {
   if (to.startsWith('lid:')) return `${to.slice(4)}@lid`
   return to.replace(/^\+/, '')
+}
+
+/** CRM contact id → full WhatsApp JID (reactions address the chat by JID) */
+function toJid(to: string): string {
+  if (to.startsWith('lid:')) return `${to.slice(4)}@lid`
+  return `${to.replace(/^\+/, '')}@s.whatsapp.net`
 }
 
 function enc(s: string): string {

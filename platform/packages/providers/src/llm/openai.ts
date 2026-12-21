@@ -4,6 +4,20 @@ import { ProviderError } from '@vox/core'
 import { safeJsonParse } from '@vox/shared'
 import { estimateCostUsd } from './pricing.js'
 
+type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam
+
+function toOpenAIMessage(m: LLMRequest['messages'][number]): ChatMessage {
+  if (m.role === 'user' && m.images?.length)
+    return {
+      role: 'user',
+      content: [
+        { type: 'text', text: m.content },
+        ...m.images.map((img) => ({ type: 'image_url' as const, image_url: { url: `data:${img.mediaType};base64,${img.data}` } })),
+      ],
+    }
+  return { role: m.role, content: m.content }
+}
+
 /** OpenAI chat-completions adapter (secondary provider / fallback). */
 export class OpenAILLMProvider implements LLMProvider {
   readonly name = 'openai'
@@ -20,7 +34,7 @@ export class OpenAILLMProvider implements LLMProvider {
         model: req.model,
         max_completion_tokens: req.maxTokens ?? 1024,
         temperature: req.temperature,
-        messages: [...(req.system || req.systemPrefix ? [{ role: 'system' as const, content: [req.systemPrefix, req.system].filter(Boolean).join('\n\n') }] : []), ...req.messages.map((m) => ({ role: m.role, content: m.content }))],
+        messages: [...(req.system || req.systemPrefix ? [{ role: 'system' as const, content: [req.systemPrefix, req.system].filter(Boolean).join('\n\n') }] : []), ...req.messages.map(toOpenAIMessage)],
         ...(req.jsonSchema ? { response_format: { type: 'json_schema' as const, json_schema: { name: req.jsonSchema.name, schema: req.jsonSchema.schema } } } : {}),
         ...(req.tools?.length ? { tools: req.tools.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
       })
