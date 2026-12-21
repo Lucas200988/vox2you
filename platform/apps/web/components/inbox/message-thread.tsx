@@ -22,6 +22,7 @@ import { api, useApi } from '@/lib/api'
 import { cn, fmtDate } from '@/lib/utils'
 import type { ConversationDetail, Message } from '@/lib/types'
 import { Badge, Button, Select, Textarea, useToast } from '@/components/ui/primitives'
+import { ClearConversationButton } from './clear-conversation'
 import { CopilotPanel } from './copilot-panel'
 import { AuditDrawer } from './audit-drawer'
 
@@ -197,6 +198,11 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
           >
             <Sparkles className="h-3.5 w-3.5" /> Copilot
           </Button>
+          <ClearConversationButton
+            conversationId={conversationId}
+            contactName={conv.contact.name ?? conv.contact.phone ?? 'este contato'}
+            hasLead={!!conv.lead}
+          />
         </div>
       </header>
       {conv.handoffReason && isHuman && (

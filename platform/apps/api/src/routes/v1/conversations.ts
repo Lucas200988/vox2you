@@ -64,6 +64,14 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
     return { conversation: updated }
   })
 
+  // Wipes the conversation (and, if asked, the lead's progress) so the agent starts over with this contact.
+  app.post('/:id/clear', { schema: { tags: ['inbox'], params: IdParams, body: z.object({ resetLead: z.boolean().default(false) }) }, preHandler: app.requireAuth('inbox:clear') }, async (req) => {
+    const auth = req.auth!
+    const result = await conversations.clear(auth, (req.params as z.infer<typeof IdParams>).id, { resetLead: (req.body as { resetLead: boolean }).resetLead })
+    await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: result.conversation.unitId, conversationId: result.conversation.id, payload: { cleared: true, mode: result.conversation.mode }, at: new Date().toISOString() })
+    return result
+  })
+
   app.post('/:id/close', { schema: { tags: ['inbox'], params: IdParams }, preHandler: app.requireAuth('inbox:write') }, async (req) => {
     return { conversation: await conversations.close(req.auth!, (req.params as z.infer<typeof IdParams>).id) }
   })

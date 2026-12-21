@@ -1,4 +1,4 @@
-import type { Db, DbTx, Prisma } from '@vox/db'
+import { Prisma, type Db, type DbTx } from '@vox/db'
 import { truncate } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import { NotFoundError } from '../errors.js'
@@ -291,6 +291,85 @@ export class ConversationService {
           actor: ctx.actor,
         })
       return updated
+    })
+  }
+
+  /**
+   * Wipes the conversation so the agent starts over with this contact: messages (with attachments and
+   * feedback), the agent's summary, AI evaluations, the handoff state and pending follow-ups. AI runs stay
+   * for the cost and quality reports but no longer belong to the conversation, so they stop counting in
+   * its memory and score. The agent takes it back unless the contact is out of the sales flow.
+   * `resetLead` also sends the lead back to the first stage of its pipeline and erases what the agent
+   * learned about it (facts, score, pain, goal, products of interest…). Appointments, tasks, notes, deals
+   * and tags stay. Only the CRM copy is cleared: the chat stays on the phones.
+   */
+  async clear(ctx: TenantContext, conversationId: string, opts: { resetLead?: boolean } = {}) {
+    const conversation = await this.get(ctx, conversationId)
+    const backToAgent = conversation.contact.nonCommercialReason === null
+    return this.db.$transaction(async (tx) => {
+      const evaluations = await tx.evaluation.deleteMany({ where: { conversationId } })
+      const messages = await tx.message.deleteMany({ where: { conversationId } })
+      await tx.agentRun.updateMany({ where: { conversationId }, data: { conversationId: null } })
+      const followUps = conversation.leadId ? await FollowUpService.cancelPendingTx(tx, conversation.leadId, 'conversation_cleared') : 0
+      const updated = await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          summary: null,
+          summaryUpToMessageId: null,
+          sentiment: null,
+          lastMessagePreview: null,
+          unreadCount: 0,
+          handoffReason: null,
+          handoffAt: null,
+          handoffSummary: Prisma.DbNull,
+          ...(backToAgent ? { mode: 'ai', assigneeId: null } : {}),
+        },
+      })
+      if (updated.mode !== conversation.mode)
+        await emitEvent(tx, { type: 'conversation.mode_changed', tenantId: ctx.tenantId, unitId: conversation.unitId, aggregateType: 'conversation', aggregateId: conversationId, payload: { from: conversation.mode, to: updated.mode, via: 'clear' }, actor: ctx.actor })
+
+      let leadReset = false
+      if (opts.resetLead && conversation.leadId) {
+        const lead = conversation.lead!
+        const first = await tx.pipelineStage.findFirst({ where: { pipelineId: lead.pipelineId, kind: 'open' }, orderBy: { order: 'asc' } })
+        await tx.leadFact.deleteMany({ where: { leadId: lead.id } })
+        await tx.leadScoreSnapshot.deleteMany({ where: { leadId: lead.id } })
+        await tx.lead.update({
+          where: { id: lead.id },
+          data: {
+            ...(first && first.id !== lead.stageId ? { stageId: first.id, probability: first.probability, stageEnteredAt: new Date() } : {}),
+            status: lead.status === 'archived' ? 'archived' : 'open',
+            score: 0,
+            scoreBreakdown: [],
+            profileType: null,
+            urgency: null,
+            mainPain: null,
+            goal: null,
+            interestProductId: null,
+            recommendedProductId: null,
+            recommendedOwnerId: null,
+            nextBestAction: null,
+            nextBestMessage: null,
+            aiSummary: null,
+            qualifiedAt: null,
+            wonAt: null,
+            lostAt: null,
+            lostReasonId: null,
+            lostReasonDetail: null,
+            lostReasonSuggestedByAi: false,
+            lostReasonConfirmed: false,
+          },
+        })
+        // History only: no stage.changed event, so stage automations don't fire for a reset.
+        if (first && first.id !== lead.stageId)
+          await tx.leadStageHistory.create({ data: { leadId: lead.id, fromStageId: lead.stageId, toStageId: first.id, changedBy: ctx.actor, reason: 'conversa limpa' } })
+        leadReset = true
+      }
+
+      const summary = { messages: messages.count, evaluations: evaluations.count, followUpsCancelled: followUps, leadReset }
+      await emitEvent(tx, { type: 'conversation.cleared', tenantId: ctx.tenantId, unitId: conversation.unitId, aggregateType: 'conversation', aggregateId: conversationId, payload: { ...summary, leadId: conversation.leadId, contactId: conversation.contactId }, actor: ctx.actor })
+      await tx.auditLog.create({ data: { tenantId: ctx.tenantId, userId: ctx.userId ?? null, actor: ctx.actor, action: 'conversation.clear', entityType: 'conversation', entityId: conversationId, after: summary } })
+      return { conversation: updated, ...summary }
     })
   }
 

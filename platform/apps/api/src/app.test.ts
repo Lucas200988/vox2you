@@ -565,6 +565,119 @@ describe.skipIf(!RUN)('API', () => {
     expect(await db.message.count({ where: { conversationId } })).toBe(count)
   })
 
+  it('clears a conversation so the agent starts over, and only managers can', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const phone = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
+    const inbound = (text: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/simulate/inbound',
+        headers: h,
+        payload: { phone, name: 'Teste Limpeza', text },
+      })
+    const first = await inbound('Oi, quero perder o medo de apresentar no trabalho')
+    expect(first.statusCode, first.body).toBe(200)
+    const conversationId = first.json().conversationId as string
+    const conv = await db.conversation.findUniqueOrThrow({
+      where: { id: conversationId },
+      include: { lead: true },
+    })
+    const lead = conv.lead!
+    // State the agent and the team built up before the clear
+    await db.leadFact.create({
+      data: { tenantId: conv.tenantId, leadId: lead.id, key: 'goal', value: 'falar em público' },
+    })
+    const qualified = await db.pipelineStage.findFirstOrThrow({
+      where: { pipelineId: lead.pipelineId, key: 'qualified' },
+    })
+    await db.lead.update({
+      where: { id: lead.id },
+      data: { stageId: qualified.id, score: 70, goal: 'falar em público' },
+    })
+    await db.followUp.create({
+      data: {
+        tenantId: conv.tenantId,
+        leadId: lead.id,
+        conversationId,
+        scheduledAt: new Date(Date.now() + 864e5),
+        reason: 'teste',
+      },
+    })
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'human' },
+    })
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { summary: 'Cliente quer falar em público' },
+    })
+    const runIds = (
+      await db.agentRun.findMany({ where: { conversationId }, select: { id: true } })
+    ).map((r) => r.id)
+    expect(runIds.length).toBeGreaterThan(0)
+    // ours plus the one the agent scheduled after its reply
+    const pending = await db.followUp.count({ where: { leadId: lead.id, status: 'scheduled' } })
+    expect(pending).toBeGreaterThan(0)
+    expect(await db.message.count({ where: { conversationId } })).toBeGreaterThan(0)
+
+    const sellerLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'vendedor@vox2you.local', password: 'test12345', tenant: 'api-test' },
+    })
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/clear`,
+      headers: { authorization: `Bearer ${sellerLogin.json().accessToken as string}` },
+      payload: { resetLead: true },
+    })
+    expect(denied.statusCode).toBe(403)
+    expect(await db.message.count({ where: { conversationId } })).toBeGreaterThan(0)
+
+    const cleared = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/clear`,
+      headers: h,
+      payload: { resetLead: true },
+    })
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json()).toMatchObject({
+      leadReset: true,
+      followUpsCancelled: pending,
+      conversation: { mode: 'ai', assigneeId: null, summary: null, handoffReason: null },
+    })
+    expect(await db.message.count({ where: { conversationId } })).toBe(0)
+    // AI runs stay for the cost reports but leave the conversation's memory
+    expect(await db.agentRun.count({ where: { conversationId } })).toBe(0)
+    expect(await db.agentRun.count({ where: { id: { in: runIds } } })).toBe(runIds.length)
+    expect(await db.followUp.count({ where: { leadId: lead.id, status: 'scheduled' } })).toBe(0)
+    const firstStage = await db.pipelineStage.findFirstOrThrow({
+      where: { pipelineId: lead.pipelineId, kind: 'open' },
+      orderBy: { order: 'asc' },
+    })
+    const reset = await db.lead.findUniqueOrThrow({
+      where: { id: lead.id },
+      include: { facts: true },
+    })
+    expect(reset).toMatchObject({ stageId: firstStage.id, score: 0, goal: null, facts: [] })
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.clear', entityId: conversationId },
+      }),
+    ).toBe(1)
+
+    // The agent answers the next message as a first contact
+    const again = await inbound('Oi, tudo bem?')
+    expect(again.json().run?.decision).toBe('reply')
+    const msgs = await db.message.findMany({
+      where: { conversationId },
+      select: { direction: true },
+    })
+    expect(msgs.map((m) => m.direction).sort()).toEqual(['inbound', 'outbound'])
+  })
+
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {
     const h = { authorization: `Bearer ${token}` }
     const kanban = await app.inject({
