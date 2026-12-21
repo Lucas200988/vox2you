@@ -178,7 +178,7 @@ export function LabPanel({
         <Input
           value={modelB}
           onChange={(e) => setModelB(e.target.value)}
-          placeholder="ex.: claude-sonnet-5"
+          placeholder="ex.: claude-haiku-5-5"
         />
       </Field>
       <Button

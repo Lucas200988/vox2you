@@ -712,10 +712,27 @@ export class AgentOrchestrator {
     }
   }
 
+  /**
+   * The unit's sales brain and catalog: the largest part of the prompt and the same for every message,
+   * so it goes first, marked for prompt caching, and the template points to it.
+   */
+  private referencePrefix(ctx: AgentContext): string {
+    const sdr = ctx.settings.salesMode === 'sdr'
+    const catalog = ctx.catalog
+      ? AgentTools.renderCatalog(ctx.catalog, { hidePricing: sdr })
+      : '(catálogo indisponível — não cite valores)'
+    return [
+      'MATERIAL DE REFERÊNCIA DA UNIDADE (usado pelas instruções que vêm a seguir):',
+      `<sales_brain>\n${SalesBrainService.render(ctx.salesBrain)}\n</sales_brain>`,
+      `<catalog>\n${catalog}\n</catalog>`,
+    ].join('\n\n')
+  }
+
   private buildSystemPrompt(
     ctx: AgentContext,
     promptContent: string,
     hints: string[] = [],
+    referenceInPrefix = false,
   ): string {
     const c = ctx.classification!
     const sdr = ctx.settings.salesMode === 'sdr'
@@ -747,10 +764,14 @@ export class AgentOrchestrator {
       unit_city: ctx.unit.city ?? '',
       persona: ctx.settings.persona ?? '',
       tone: ctx.settings.tone ?? '',
-      sales_brain: SalesBrainService.render(ctx.salesBrain),
-      catalog_summary: ctx.catalog
-        ? AgentTools.renderCatalog(ctx.catalog, { hidePricing: sdr })
-        : '(catálogo indisponível — não cite valores)',
+      sales_brain: referenceInPrefix
+        ? '(conteúdo completo no bloco <sales_brain> do material de referência, no início)'
+        : SalesBrainService.render(ctx.salesBrain),
+      catalog_summary: referenceInPrefix
+        ? '(conteúdo completo no bloco <catalog> do material de referência, no início)'
+        : ctx.catalog
+          ? AgentTools.renderCatalog(ctx.catalog, { hidePricing: sdr })
+          : '(catálogo indisponível — não cite valores)',
       lead_profile: renderLeadProfile(ctx.memory),
       facts: renderFacts([
         ...ctx.memory.facts,
@@ -784,7 +805,7 @@ export class AgentOrchestrator {
           `ATENÇÃO: a resposta anterior foi rejeitada pela validação: ${feedback.map((i) => i.message).join('; ')}. Reescreva corrigindo esses pontos e sem citar valores/horários que não estejam no catálogo.`,
         ]
       : []
-    const system = this.buildSystemPrompt(ctx, prompt.content, hints)
+    const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
     const model =
       ctx.classification &&
       !COMMERCIAL_INTENTS.has(ctx.classification.intent) &&
@@ -797,11 +818,15 @@ export class AgentOrchestrator {
     const res = await callJson(providers.llm, {
       model,
       task: 'generate',
+      systemPrefix: this.referencePrefix(ctx),
       system,
+      // short WhatsApp replies: little reasoning needed, and thinking tokens are billed as output
+      effort: 'low',
       user,
       schema: GenerationSchema,
       schemaName: 'generation',
-      maxTokens: 900,
+      // room for the model's reasoning plus the JSON reply (only what is generated is billed)
+      maxTokens: 2048,
       temperature: 0.5,
       metadata: { runId: ctx.runId, intent: ctx.classification?.intent ?? 'unknown' },
     })

@@ -31,7 +31,21 @@ fi
 
 echo "▶ pulling base images and building app images"
 "${COMPOSE[@]}" pull --ignore-buildable
-"${COMPOSE[@]}" build --pull api worker web backup
+# The build runs next to the live stack on a small host: without swap, or with all images compiling at
+# once (Next.js + two TypeScript builds), memory runs out and the server stops answering. Swap is
+# ensured (as bootstrap.sh does) and images are built one at a time; the build cache is shared.
+if [[ -z "$(swapon --show --noheadings 2>/dev/null)" ]]; then
+  if [[ ! -f /swapfile ]]; then
+    echo "▶ creating 2 GB swap"
+    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null
+    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
+  swapon /swapfile || echo "⚠ could not enable swap; continuing"
+fi
+for service in api worker web backup; do
+  echo "▶ building ${service}"
+  "${COMPOSE[@]}" build --pull "${service}"
+done
 
 echo "▶ ensuring the WhatsApp-QR gateway database exists"
 "${COMPOSE[@]}" up -d --wait postgres

@@ -12,8 +12,13 @@ export interface AnthropicProviderOptions {
 }
 
 const CHEAP_TASKS = new Set(['classify', 'extract', 'summarize', 'validate'])
-const SUPPORTS_EFFORT = /^claude-(opus-5|opus-4-[678]|sonnet-5|sonnet-4-6|fable)/
-const SUPPORTS_TEMPERATURE = /^claude-(haiku|sonnet-4-5|opus-4-5|3)/
+const SUPPORTS_EFFORT = /^claude-(opus-5|opus-4-[678]|sonnet-5|sonnet-4-6|haiku-5|fable)/
+// Newer models reject non-default sampling parameters (Haiku 5.5 included)
+const SUPPORTS_TEMPERATURE = /^claude-(haiku-4|haiku-3|sonnet-4-5|opus-4-5|3)/
+// Models whose safety classifiers may decline a request; with server-side fallbacks the API re-runs a
+// declined request on another model inside the same call instead of returning an empty refusal.
+const SUPPORTS_FALLBACK = /^claude-(sonnet-5-5|opus-5|fable-5-[12])/
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 
 /**
  * Anthropic adapter. Structured output uses `output_config.format` (json_schema); when a schema is
@@ -24,6 +29,7 @@ export class AnthropicLLMProvider implements LLMProvider {
   readonly name = 'anthropic'
   private readonly client: Anthropic
   private readonly schemaUnsupported = new Set<string>()
+  private fallbacksRejected = false
 
   constructor(private readonly opts: AnthropicProviderOptions = {}) {
     this.client = new Anthropic({ apiKey: opts.apiKey, timeout: opts.timeoutMs ?? 60_000, maxRetries: 2 })
@@ -36,6 +42,11 @@ export class AnthropicLLMProvider implements LLMProvider {
       const response = await this.create(req, useSchema)
       return this.toResponse(req, response, started)
     } catch (err) {
+      // An account or API version that rejects server-side fallbacks keeps working without them
+      if (err instanceof Anthropic.BadRequestError && /fallback/i.test(err.message) && !this.fallbacksRejected) {
+        this.fallbacksRejected = true
+        return this.complete(req)
+      }
       if (useSchema && err instanceof Anthropic.BadRequestError && /output_config|schema|format/i.test(err.message)) {
         this.schemaUnsupported.add(req.jsonSchema!.name)
         const response = await this.create(req, false)
@@ -51,7 +62,13 @@ export class AnthropicLLMProvider implements LLMProvider {
     const params: Anthropic.MessageCreateParamsNonStreaming = {
       model: req.model,
       max_tokens: req.maxTokens ?? 1024,
-      system: req.system,
+      system: req.systemPrefix
+        ? [
+            // stable reference first, cached; the per-message instructions after it stay uncached
+            { type: 'text', text: req.systemPrefix, cache_control: { type: 'ephemeral' } },
+            ...(req.system ? [{ type: 'text' as const, text: req.system }] : []),
+          ]
+        : req.system,
       messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
       metadata: req.metadata?.['runId'] ? { user_id: req.metadata['runId'] } : undefined,
     }
@@ -60,9 +77,14 @@ export class AnthropicLLMProvider implements LLMProvider {
       params.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema }))
     }
     const outputConfig: Record<string, unknown> = {}
-    if (SUPPORTS_EFFORT.test(req.model) && cheap) outputConfig['effort'] = this.opts.cheapTaskEffort ?? 'low'
+    const effort = req.effort ?? (cheap ? (this.opts.cheapTaskEffort ?? 'low') : undefined)
+    if (SUPPORTS_EFFORT.test(req.model) && effort) outputConfig['effort'] = effort
     if (useSchema && req.jsonSchema) outputConfig['format'] = { type: 'json_schema', schema: req.jsonSchema.schema }
     if (Object.keys(outputConfig).length) (params as unknown as { output_config: unknown }).output_config = outputConfig
+    if (SUPPORTS_FALLBACK.test(req.model) && !this.fallbacksRejected) {
+      ;(params as unknown as { fallbacks: string }).fallbacks = 'default'
+      return this.client.messages.create(params, { headers: { 'anthropic-beta': FALLBACK_BETA } })
+    }
     return this.client.messages.create(params)
   }
 
@@ -82,7 +104,13 @@ export class AnthropicLLMProvider implements LLMProvider {
       model: response.model,
       provider: this.name,
       latencyMs: Date.now() - started,
-      costUsd: estimateCostUsd(response.model, usage.inputTokens, usage.outputTokens),
+      costUsd: estimateCostUsd(
+        response.model,
+        usage.inputTokens,
+        usage.outputTokens,
+        usage.cacheReadTokens,
+        usage.cacheWriteTokens,
+      ),
       stopReason: response.stop_reason ?? 'end_turn',
     }
   }

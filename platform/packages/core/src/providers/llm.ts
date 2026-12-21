@@ -19,6 +19,14 @@ export interface LLMToolCall {
 export interface LLMRequest {
   model: string
   system?: string
+  /**
+   * Stable reference text (sales brain, catalog) sent before `system` and marked for prompt caching:
+   * it is identical for every message of a unit, so later calls read it from cache at a fraction of
+   * the input price. Providers without caching simply prepend it.
+   */
+  systemPrefix?: string
+  /** Reasoning effort on models that support it (generation runs at `low`: short chat replies) */
+  effort?: 'low' | 'medium' | 'high'
   messages: LLMMessage[]
   maxTokens?: number
   temperature?: number

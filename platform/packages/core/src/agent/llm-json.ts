@@ -14,13 +14,15 @@ export interface JsonCallResult<T> {
  */
 export async function callJson<S extends z.ZodTypeAny>(
   llm: LLMProvider,
-  params: { model: string; task: string; system?: string; user: string; schema: S; schemaName: string; maxTokens?: number; temperature?: number; metadata?: Record<string, string> },
+  params: { model: string; task: string; system?: string; systemPrefix?: string; effort?: 'low' | 'medium' | 'high'; user: string; schema: S; schemaName: string; maxTokens?: number; temperature?: number; metadata?: Record<string, string> },
 ): Promise<JsonCallResult<z.infer<S>>> {
   const jsonSchema = z.toJSONSchema(params.schema, { target: 'draft-7', unrepresentable: 'any' }) as Record<string, unknown>
   const first = await llm.complete({
     model: params.model,
     task: params.task,
     system: params.system,
+    systemPrefix: params.systemPrefix,
+    effort: params.effort,
     messages: [{ role: 'user', content: params.user }],
     maxTokens: params.maxTokens ?? 1024,
     temperature: params.temperature ?? 0.2,
@@ -34,6 +36,8 @@ export async function callJson<S extends z.ZodTypeAny>(
     model: params.model,
     task: params.task,
     system: params.system,
+    systemPrefix: params.systemPrefix,
+    effort: params.effort,
     messages: [
       { role: 'user', content: params.user },
       { role: 'assistant', content: first.text || '{}' },
@@ -46,7 +50,12 @@ export async function callJson<S extends z.ZodTypeAny>(
   })
   const merged: LLMResponse = {
     ...retry,
-    usage: { inputTokens: first.usage.inputTokens + retry.usage.inputTokens, outputTokens: first.usage.outputTokens + retry.usage.outputTokens },
+    usage: {
+      inputTokens: first.usage.inputTokens + retry.usage.inputTokens,
+      outputTokens: first.usage.outputTokens + retry.usage.outputTokens,
+      cacheReadTokens: (first.usage.cacheReadTokens ?? 0) + (retry.usage.cacheReadTokens ?? 0),
+      cacheWriteTokens: (first.usage.cacheWriteTokens ?? 0) + (retry.usage.cacheWriteTokens ?? 0),
+    },
     costUsd: first.costUsd + retry.costUsd,
     latencyMs: first.latencyMs + retry.latencyMs,
   }

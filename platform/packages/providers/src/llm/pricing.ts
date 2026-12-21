@@ -1,5 +1,11 @@
-/** USD per 1M tokens. Editable; unknown models cost 0 (logged as unknown). */
-export const MODEL_PRICING: Record<string, { input: number; output: number }> = {
+/**
+ * USD per 1M tokens. Editable; unknown models cost 0 (logged as unknown). `cacheRead` is the multiplier
+ * on the input price for prompt-cache hits (0.1 unless listed); cache writes cost 1.25x the input price.
+ */
+export const MODEL_PRICING: Record<string, { input: number; output: number; cacheRead?: number }> = {
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.05 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.05 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5 },
   'claude-opus-5': { input: 5, output: 25 },
   'claude-opus-4-8': { input: 5, output: 25 },
   'claude-opus-4-7': { input: 5, output: 25 },
@@ -16,9 +22,28 @@ export const MODEL_PRICING: Record<string, { input: number; output: number }> = 
   mock: { input: 0, output: 0 },
 }
 
-export function estimateCostUsd(model: string, inputTokens: number, outputTokens: number): number {
-  const key = Object.keys(MODEL_PRICING).find((k) => model === k || model.startsWith(k))
-  if (!key) return 0
-  const p = MODEL_PRICING[key]!
-  return Number(((inputTokens * p.input + outputTokens * p.output) / 1_000_000).toFixed(6))
+/** Exact id first, else the longest known prefix (so "claude-opus-5-5" never prices as "claude-opus-5"). */
+function pricingFor(model: string) {
+  if (MODEL_PRICING[model]) return MODEL_PRICING[model]
+  const key = Object.keys(MODEL_PRICING)
+    .filter((k) => model.startsWith(k))
+    .sort((a, b) => b.length - a.length)[0]
+  return key ? MODEL_PRICING[key] : undefined
+}
+
+export function estimateCostUsd(
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadTokens = 0,
+  cacheWriteTokens = 0,
+): number {
+  const p = pricingFor(model)
+  if (!p) return 0
+  const perMillion =
+    inputTokens * p.input +
+    cacheWriteTokens * p.input * 1.25 +
+    cacheReadTokens * p.input * (p.cacheRead ?? 0.1) +
+    outputTokens * p.output
+  return Number((perMillion / 1_000_000).toFixed(6))
 }

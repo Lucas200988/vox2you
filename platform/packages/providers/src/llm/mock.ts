@@ -32,7 +32,7 @@ export class MockLLMProvider implements LLMProvider {
     else payload = this.defaultFor(req)
     const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
     const inputTokens = estimateTokens(
-      (req.system ?? '') + req.messages.map((m) => m.content).join(''),
+      (req.systemPrefix ?? '') + (req.system ?? '') + req.messages.map((m) => m.content).join(''),
     )
     return {
       text,
@@ -244,7 +244,7 @@ export function extract(text: string) {
 }
 
 function generate(text: string, req: LLMRequest) {
-  const system = req.system ?? ''
+  const system = (req.systemPrefix ?? '') + (req.system ?? '')
   const c = classify(text)
   const offers = [...system.matchAll(/Ofertas: ([^\n]+)/g)]
     .map((m) => m[1]!)
