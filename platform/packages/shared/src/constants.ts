@@ -48,6 +48,21 @@ export const NON_COMMERCIAL_REASONS = [
 ] as const
 export type NonCommercialReason = (typeof NON_COMMERCIAL_REASONS)[number]['key']
 
+/**
+ * Codes typed alone on the phone linked by QR code: `#eu` locks the conversation with a person,
+ * `#ia` gives it back to the agent. Any other text typed on the phone leaves the agent on.
+ */
+export const PHONE_COMMANDS = { take: '#eu', release: '#ia' } as const
+export type PhoneCommand = keyof typeof PHONE_COMMANDS
+export const PHONE_TAKEOVER_REASON = 'assumida pelo celular (#eu)'
+
+export function parsePhoneCommand(text: string | null | undefined): PhoneCommand | null {
+  const t = (text ?? '').trim().toLowerCase()
+  if (t === PHONE_COMMANDS.take) return 'take'
+  if (t === PHONE_COMMANDS.release) return 'release'
+  return null
+}
+
 export const DEFAULT_LOST_REASONS: Array<{ key: string; name: string; children?: Array<{ key: string; name: string }> }> = [
   { key: 'price', name: 'Preço', children: [{ key: 'price_high', name: 'Achou caro' }, { key: 'price_budget', name: 'Sem orçamento' }] },
   { key: 'time', name: 'Tempo/Agenda', children: [{ key: 'time_schedule', name: 'Horário incompatível' }, { key: 'time_busy', name: 'Sem tempo agora' }] },

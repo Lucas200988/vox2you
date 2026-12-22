@@ -5,6 +5,7 @@ import type { TenantContext } from '../tenant/context.js'
 export const PERMISSIONS = {
   'inbox:read': 'viewer',
   'inbox:write': 'seller',
+  'inbox:clear': 'manager',
   'contacts:read': 'viewer',
   'contacts:write': 'seller',
   'contacts:export': 'manager',

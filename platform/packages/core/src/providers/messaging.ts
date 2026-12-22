@@ -164,6 +164,8 @@ export interface MessagingProvider {
   sendVoice?(msg: OutboundVoice): Promise<SendResult>
   /** Emoji reaction; providers without it skip reactions */
   sendReaction?(msg: OutboundReaction): Promise<SendResult>
+  /** "Delete for everyone" of a message the business sent; providers without it leave it in the chat */
+  deleteMessage?(msg: { to: string; providerMessageId: string }): Promise<void>
   markRead(providerMessageId: string): Promise<void>
   downloadMedia(providerMediaId: string): Promise<DownloadedMedia>
   listTemplates(): Promise<ProviderTemplate[]>

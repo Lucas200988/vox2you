@@ -22,8 +22,12 @@ import { api, useApi } from '@/lib/api'
 import { cn, fmtDate } from '@/lib/utils'
 import type { ConversationDetail, Message } from '@/lib/types'
 import { Badge, Button, Select, Textarea, useToast } from '@/components/ui/primitives'
+import { ClearConversationButton } from './clear-conversation'
 import { CopilotPanel } from './copilot-panel'
 import { AuditDrawer } from './audit-drawer'
+
+// PHONE_TAKEOVER_REASON in @vox/shared, plus the reason stored before the #eu code existed
+const PHONE_TAKEOVER_REASONS = ['assumida pelo celular (#eu)', 'respondido pelo celular']
 
 /** Channels with a 24h customer-service window (Meta): outside it only templates (WhatsApp) or a task */
 const WINDOWED = ['whatsapp', 'instagram', 'messenger']
@@ -89,7 +93,7 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
     toast.show(
       mode === 'human'
         ? 'Você assumiu a conversa. A IA está pausada.'
-        : 'IA retomou o atendimento com o contexto atual.',
+        : 'IA retomou o atendimento e responde o que a cliente deixou pendente.',
     )
   }
 
@@ -147,7 +151,12 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
               <Badge tone="amber">
                 <User className="h-3 w-3" /> {conv.assignee?.name ?? 'Humano'}
               </Badge>
-              <Button size="sm" variant="secondary" onClick={() => setMode('ai')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setMode('ai')}
+                title="Pelo celular: envie #ia na conversa"
+              >
                 <Bot className="h-3.5 w-3.5" /> Devolver para IA
               </Button>
             </>
@@ -156,7 +165,12 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
               <Badge tone="brand">
                 <Bot className="h-3 w-3" /> IA ativa
               </Badge>
-              <Button size="sm" variant="secondary" onClick={() => setMode('human')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setMode('human')}
+                title="Pelo celular: envie #eu na conversa"
+              >
                 <User className="h-3.5 w-3.5" /> Assumir conversa
               </Button>
             </>
@@ -184,12 +198,24 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
           >
             <Sparkles className="h-3.5 w-3.5" /> Copilot
           </Button>
+          <ClearConversationButton
+            conversationId={conversationId}
+            contactName={conv.contact.name ?? conv.contact.phone ?? 'este contato'}
+            hasLead={!!conv.lead}
+          />
         </div>
       </header>
       {conv.handoffReason && isHuman && (
         <div className="border-b bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          <AlertTriangle className="mr-1 inline h-3.5 w-3.5" /> Transferido pela IA:{' '}
-          {conv.handoffReason}
+          <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />{' '}
+          {PHONE_TAKEOVER_REASONS.includes(conv.handoffReason) ? (
+            <>
+              Assumida pelo celular. Para devolver, envie <b>#ia</b> na conversa pelo celular ou
+              clique em <b>Devolver para IA</b>.
+            </>
+          ) : (
+            <>Transferido pela IA: {conv.handoffReason}</>
+          )}
         </div>
       )}
       <div className="flex min-h-0 flex-1">

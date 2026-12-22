@@ -38,8 +38,18 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:id/mode', { schema: { tags: ['inbox'], params: IdParams, body: ConversationModeSchema }, preHandler: app.requireAuth('inbox:write') }, async (req) => {
     const body = req.body as z.infer<typeof ConversationModeSchema>
     const auth = req.auth!
-    const updated = await conversations.setMode(auth, (req.params as z.infer<typeof IdParams>).id, body.mode, { assigneeId: body.assigneeId ?? (body.mode === 'human' ? auth.userId : undefined), reason: body.reason })
+    const id = (req.params as z.infer<typeof IdParams>).id
+    const before = await app.ctx.db.conversation.findFirst({ where: { id, tenantId: auth.tenantId }, select: { mode: true } })
+    const updated = await conversations.setMode(auth, id, body.mode, { assigneeId: body.assigneeId ?? (body.mode === 'human' ? auth.userId : undefined), reason: body.reason })
     await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: updated.unitId, conversationId: updated.id, payload: { mode: updated.mode, assigneeId: updated.assigneeId }, at: new Date().toISOString() })
+    // Back to the agent: answer what the customer wrote while a person had the conversation.
+    if (body.mode === 'ai' && before && before.mode !== 'ai') {
+      const pending = app.ctx.inbound.answerPending(auth.tenantId, updated.id).catch((err: unknown) => {
+        app.ctx.logger.error({ err, conversationId: updated.id }, 'reply to pending messages failed')
+        return null
+      })
+      if (app.ctx.config.INBOUND_INLINE === '1') await pending
+    }
     return { conversation: updated }
   })
 
@@ -52,6 +62,14 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
     await app.ctx.db.auditLog.create({ data: { tenantId: auth.tenantId, userId: auth.userId ?? null, actor: auth.actor, action: body.reason ? 'contact.non_commercial' : 'contact.commercial', entityType: 'conversation', entityId: id, after: { reason: body.reason, note: body.note ?? null } } })
     await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: updated.unitId, conversationId: updated.id, payload: { mode: updated.mode, nonCommercialReason: body.reason }, at: new Date().toISOString() })
     return { conversation: updated }
+  })
+
+  // Wipes the conversation (and, if asked, the lead's progress) so the agent starts over with this contact.
+  app.post('/:id/clear', { schema: { tags: ['inbox'], params: IdParams, body: z.object({ resetLead: z.boolean().default(false) }) }, preHandler: app.requireAuth('inbox:clear') }, async (req) => {
+    const auth = req.auth!
+    const result = await conversations.clear(auth, (req.params as z.infer<typeof IdParams>).id, { resetLead: (req.body as { resetLead: boolean }).resetLead })
+    await app.ctx.realtime.publish({ type: 'conversation.updated', tenantId: auth.tenantId, unitId: result.conversation.unitId, conversationId: result.conversation.id, payload: { cleared: true, mode: result.conversation.mode }, at: new Date().toISOString() })
+    return result
   })
 
   app.post('/:id/close', { schema: { tags: ['inbox'], params: IdParams }, preHandler: app.requireAuth('inbox:write') }, async (req) => {

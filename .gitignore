@@ -45,3 +45,6 @@ next-env.d.ts
 # local redis dumps
 dump.rdb
 
+
+# materiais comerciais dos cursos (ficam só na máquina; este repositório é público)
+/materiais-cursos-vox2you/

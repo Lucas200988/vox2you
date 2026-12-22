@@ -343,7 +343,7 @@ describe.skipIf(!RUN)('API', () => {
     expect(row.status).toBe('active')
     expect((row.config as { phone?: string }).phone).toBe('5565911112222')
 
-    // A reply typed on the unit's phone: stored as outbound and the agent stops in that conversation
+    // A reply typed on the unit's phone: stored as outbound and the agent stays on
     const customer = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
     const reply = await hook({
       event: 'messages.upsert',
@@ -358,7 +358,11 @@ describe.skipIf(!RUN)('API', () => {
       },
     })
     expect(reply.statusCode, reply.body).toBe(200)
-    let conv: { mode: string; messages: Array<{ direction: string; authorType: string }> } | null =
+    let conv: {
+      id: string
+      mode: string
+      messages: Array<{ direction: string; authorType: string }>
+    } | null =
       null
     for (let i = 0; i < 40 && !conv?.messages.length; i++) {
       await new Promise((r) => setTimeout(r, 100))
@@ -368,7 +372,64 @@ describe.skipIf(!RUN)('API', () => {
       })
     }
     expect(conv?.messages.map((m) => [m.direction, m.authorType])).toEqual([['outbound', 'user']])
-    expect(conv?.mode).toBe('human')
+    expect(conv?.mode).toBe('ai')
+
+    // `#eu` on the phone locks the conversation with a person; the code is deleted, not stored
+    const phoneMsg = (id: string, text: string, fromMe: boolean) =>
+      hook({
+        event: 'messages.upsert',
+        instance,
+        data: {
+          key: { id, remoteJid: `${customer}@s.whatsapp.net`, fromMe },
+          pushName: fromMe ? 'Unidade' : 'Mara',
+          message: { conversation: text },
+          messageType: 'conversation',
+          messageTimestamp: Math.floor(Date.now() / 1000),
+          source: 'android',
+        },
+      })
+    const reload = () =>
+      db.conversation.findUniqueOrThrow({
+        where: { id: conv!.id },
+        include: { messages: { orderBy: { createdAt: 'asc' } } },
+      })
+    const until = async (ok: (c: Awaited<ReturnType<typeof reload>>) => boolean) => {
+      let c = await reload()
+      for (let i = 0; i < 60 && !ok(c); i++) {
+        await new Promise((r) => setTimeout(r, 100))
+        c = await reload()
+      }
+      return c
+    }
+    const takeId = `TAKE${Date.now()}`
+    expect((await phoneMsg(takeId, '#EU ', true)).statusCode).toBe(200)
+    let locked = await until((c) => c.mode === 'human')
+    expect(locked.mode).toBe('human')
+    expect(locked.handoffReason).toBe('assumida pelo celular (#eu)')
+    expect(locked.messages).toHaveLength(1)
+    expect(messaging.deleted).toContainEqual({ to: customer, providerMessageId: takeId })
+
+    // the customer writes while a person has it: the agent stays silent (timestamps are per second)
+    await new Promise((r) => setTimeout(r, 1100))
+    expect((await phoneMsg(`IN${Date.now()}`, 'Quanto custa o curso?', false)).statusCode).toBe(
+      200,
+    )
+    locked = await until((c) => c.messages.length === 2)
+    await new Promise((r) => setTimeout(r, 300))
+    locked = await reload()
+    expect(locked.messages.map((m) => m.direction)).toEqual(['outbound', 'inbound'])
+
+    // `#ia` gives it back and the agent answers the pending message right away
+    expect((await phoneMsg(`BACK${Date.now()}`, '#ia', true)).statusCode).toBe(200)
+    const resumed = await until(
+      (c) => c.mode === 'ai' && c.messages.at(-1)?.authorType === 'agent',
+    )
+    expect(resumed.mode).toBe('ai')
+    expect(resumed.messages.map((m) => [m.direction, m.authorType])).toEqual([
+      ['outbound', 'user'],
+      ['inbound', 'contact'],
+      ['outbound', 'agent'],
+    ])
 
     const close = await hook({
       event: 'connection.update',
@@ -440,6 +501,12 @@ describe.skipIf(!RUN)('API', () => {
       payload: { mode: 'ai' },
     })
     expect(resume.json().conversation.mode).toBe('ai')
+    // the last message is ours: nothing pending, so the agent does not speak up
+    const afterResume = await db.message.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+    })
+    expect(afterResume?.type).toBe('template')
     const copilot = await app.inject({
       method: 'POST',
       url: `/api/v1/conversations/${conversationId}/copilot`,
@@ -448,6 +515,167 @@ describe.skipIf(!RUN)('API', () => {
     })
     expect(copilot.statusCode, copilot.body).toBe(200)
     expect(copilot.json().suggestedReply).toBeTruthy()
+  })
+
+  it('answers what the customer wrote meanwhile when a conversation goes back to the agent', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const phone = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
+    const inbound = (text: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/simulate/inbound',
+        headers: h,
+        payload: { phone, name: 'Mara', text },
+      })
+    const first = await inbound('Oi, boa tarde')
+    expect(first.statusCode, first.body).toBe(200)
+    const conversationId = first.json().conversationId as string
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'human' },
+    })
+    // provider timestamps have one-second precision: keep the steps in distinct seconds
+    const nextSecond = () => new Promise((r) => setTimeout(r, 1100))
+    await nextSecond()
+    const waiting = await inbound('Quanto fica o curso de palestrante?')
+    expect(waiting.json().run?.decision).toBe('silent')
+    const last = () =>
+      db.message.findFirst({ where: { conversationId }, orderBy: { createdAt: 'desc' } })
+    expect((await last())?.direction).toBe('inbound')
+
+    const back = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'ai' },
+    })
+    expect(back.statusCode, back.body).toBe(200)
+    const reply = await last()
+    expect([reply?.direction, reply?.authorType]).toEqual(['outbound', 'agent'])
+    // already back with the agent: clicking again does not answer twice
+    const count = await db.message.count({ where: { conversationId } })
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'ai' },
+    })
+    expect(await db.message.count({ where: { conversationId } })).toBe(count)
+  })
+
+  it('clears a conversation so the agent starts over, and only managers can', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const phone = `5565${Math.floor(900000000 + Math.random() * 99999999)}`
+    const inbound = (text: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/simulate/inbound',
+        headers: h,
+        payload: { phone, name: 'Teste Limpeza', text },
+      })
+    const first = await inbound('Oi, quero perder o medo de apresentar no trabalho')
+    expect(first.statusCode, first.body).toBe(200)
+    const conversationId = first.json().conversationId as string
+    const conv = await db.conversation.findUniqueOrThrow({
+      where: { id: conversationId },
+      include: { lead: true },
+    })
+    const lead = conv.lead!
+    // State the agent and the team built up before the clear
+    await db.leadFact.create({
+      data: { tenantId: conv.tenantId, leadId: lead.id, key: 'goal', value: 'falar em público' },
+    })
+    const qualified = await db.pipelineStage.findFirstOrThrow({
+      where: { pipelineId: lead.pipelineId, key: 'qualified' },
+    })
+    await db.lead.update({
+      where: { id: lead.id },
+      data: { stageId: qualified.id, score: 70, goal: 'falar em público' },
+    })
+    await db.followUp.create({
+      data: {
+        tenantId: conv.tenantId,
+        leadId: lead.id,
+        conversationId,
+        scheduledAt: new Date(Date.now() + 864e5),
+        reason: 'teste',
+      },
+    })
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/mode`,
+      headers: h,
+      payload: { mode: 'human' },
+    })
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { summary: 'Cliente quer falar em público' },
+    })
+    const runIds = (
+      await db.agentRun.findMany({ where: { conversationId }, select: { id: true } })
+    ).map((r) => r.id)
+    expect(runIds.length).toBeGreaterThan(0)
+    // ours plus the one the agent scheduled after its reply
+    const pending = await db.followUp.count({ where: { leadId: lead.id, status: 'scheduled' } })
+    expect(pending).toBeGreaterThan(0)
+    expect(await db.message.count({ where: { conversationId } })).toBeGreaterThan(0)
+
+    const sellerLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'vendedor@vox2you.local', password: 'test12345', tenant: 'api-test' },
+    })
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/clear`,
+      headers: { authorization: `Bearer ${sellerLogin.json().accessToken as string}` },
+      payload: { resetLead: true },
+    })
+    expect(denied.statusCode).toBe(403)
+    expect(await db.message.count({ where: { conversationId } })).toBeGreaterThan(0)
+
+    const cleared = await app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/clear`,
+      headers: h,
+      payload: { resetLead: true },
+    })
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(cleared.json()).toMatchObject({
+      leadReset: true,
+      followUpsCancelled: pending,
+      conversation: { mode: 'ai', assigneeId: null, summary: null, handoffReason: null },
+    })
+    expect(await db.message.count({ where: { conversationId } })).toBe(0)
+    // AI runs stay for the cost reports but leave the conversation's memory
+    expect(await db.agentRun.count({ where: { conversationId } })).toBe(0)
+    expect(await db.agentRun.count({ where: { id: { in: runIds } } })).toBe(runIds.length)
+    expect(await db.followUp.count({ where: { leadId: lead.id, status: 'scheduled' } })).toBe(0)
+    const firstStage = await db.pipelineStage.findFirstOrThrow({
+      where: { pipelineId: lead.pipelineId, kind: 'open' },
+      orderBy: { order: 'asc' },
+    })
+    const reset = await db.lead.findUniqueOrThrow({
+      where: { id: lead.id },
+      include: { facts: true },
+    })
+    expect(reset).toMatchObject({ stageId: firstStage.id, score: 0, goal: null, facts: [] })
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.clear', entityId: conversationId },
+      }),
+    ).toBe(1)
+
+    // The agent answers the next message as a first contact
+    const again = await inbound('Oi, tudo bem?')
+    expect(again.json().run?.decision).toBe('reply')
+    const msgs = await db.message.findMany({
+      where: { conversationId },
+      select: { direction: true },
+    })
+    expect(msgs.map((m) => m.direction).sort()).toEqual(['inbound', 'outbound'])
   })
 
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {

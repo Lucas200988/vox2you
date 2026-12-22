@@ -17,6 +17,7 @@ import {
   Tabs,
   Textarea,
 } from '@/components/ui/primitives'
+import { ClearConversationButton } from '@/components/inbox/clear-conversation'
 
 interface Lead360 {
   id: string
@@ -134,12 +135,20 @@ export default function LeadPage({ params }: { params: Promise<{ id: string }> }
             {lead.estimatedValue && `· ${brl(lead.estimatedValue)}`}
           </p>
           {lead.conversations[0] && (
-            <Link
-              href={`/inbox?c=${lead.conversations[0].id}`}
-              className="mt-2 inline-block text-brand-700 hover:underline"
-            >
-              Abrir conversa →
-            </Link>
+            <div className="mt-2 flex items-center justify-end gap-2">
+              <ClearConversationButton
+                conversationId={lead.conversations[0].id}
+                contactName={lead.contact.name ?? lead.contact.phone ?? 'este contato'}
+                hasLead
+                label="Limpar conversa"
+              />
+              <Link
+                href={`/inbox?c=${lead.conversations[0].id}`}
+                className="text-brand-700 hover:underline"
+              >
+                Abrir conversa →
+              </Link>
+            </div>
           )}
         </div>
       </header>

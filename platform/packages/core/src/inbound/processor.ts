@@ -1,5 +1,11 @@
 import type { Prisma } from '@vox/db'
-import { normalizePhone } from '@vox/shared'
+import {
+  normalizePhone,
+  parsePhoneCommand,
+  PHONE_TAKEOVER_REASON,
+  type PhoneCommand,
+} from '@vox/shared'
+import { emitEvent } from '../events/outbox.js'
 import type { AgentDeps, AgentRunResult } from '../agent/types.js'
 import { AgentOrchestrator } from '../agent/orchestrator.js'
 import { ContactService } from '../crm/contact-service.js'
@@ -366,12 +372,14 @@ export class InboundProcessor {
 
   /**
    * A message the business typed on the phone linked by QR code: stored as a human (outbound) reply
-   * and the agent leaves that conversation to the person who answered.
+   * that the agent reads as context; it keeps answering unless the phone sends `#eu`.
    */
   private async recordPhoneReply(
     event: Extract<InboundEvent, { kind: 'message' }>,
     channel: ResolvedChannel,
   ): Promise<InboundResult> {
+    const command = parsePhoneCommand(event.text)
+    if (command) return this.applyPhoneCommand(event, channel, command)
     const { db } = this.deps
     const tenantId = channel.tenantId
     const unitId = channel.unitId
@@ -417,11 +425,6 @@ export class InboundProcessor {
             : undefined,
         },
       )
-      if (!duplicate && conversation.mode === 'ai')
-        await tx.conversation.update({
-          where: { id: conversation.id },
-          data: { mode: 'human', handoffReason: 'respondido pelo celular', handoffAt: new Date() },
-        })
       return { contact, conversation, message, duplicate }
     })
     if (!saved.duplicate)
@@ -451,6 +454,144 @@ export class InboundProcessor {
     }
   }
 
+  /**
+   * `#eu` / `#ia` typed alone on the phone: switches the conversation, takes the code back out of the
+   * customer's chat and, on `#ia`, answers what the customer wrote meanwhile. Nothing happens when the
+   * conversation is already in that mode, so a redelivered webhook never flips or replies twice.
+   */
+  private async applyPhoneCommand(
+    event: Extract<InboundEvent, { kind: 'message' }>,
+    channel: ResolvedChannel,
+    command: PhoneCommand,
+  ): Promise<InboundResult> {
+    const { db, logger } = this.deps
+    const tenantId = channel.tenantId
+    const unitId = channel.unitId
+    const ctx = agentContext(tenantId)
+    const target = command === 'take' ? 'human' : 'ai'
+    const { conversation, contactId, changed } = await db.$transaction(async (tx) => {
+      const { contact } = await this.contacts.findOrCreateByIdentity(tx, ctx, {
+        channel: channel.kind,
+        externalId: event.from,
+        source: 'whatsapp_organic',
+      })
+      const { conversation } = await this.conversations.getOrOpen(tx, ctx, {
+        unitId,
+        channelId: channel.id,
+        contactId: contact.id,
+      })
+      if (conversation.mode === target)
+        return { conversation, contactId: contact.id, changed: false }
+      const updated = await tx.conversation.update({
+        where: { id: conversation.id },
+        data:
+          target === 'human'
+            ? { mode: 'human', handoffReason: PHONE_TAKEOVER_REASON, handoffAt: new Date() }
+            : { mode: 'ai', assigneeId: null },
+      })
+      await emitEvent(tx, {
+        type: 'conversation.mode_changed',
+        tenantId,
+        unitId,
+        aggregateType: 'conversation',
+        aggregateId: conversation.id,
+        payload: { from: conversation.mode, to: target, via: 'phone_command' },
+        actor: 'phone',
+      })
+      return { conversation: updated, contactId: contact.id, changed: true }
+    })
+    // The code was delivered to the customer's chat as well: take it back.
+    const messaging = this.messagingOf(channel)
+    if (messaging.deleteMessage)
+      await messaging
+        .deleteMessage({ to: event.from, providerMessageId: event.providerMessageId })
+        .catch((err: unknown) =>
+          logger.warn({ err, conversationId: conversation.id }, 'phone command not deleted'),
+        )
+    if (changed)
+      await this.realtime?.publish({
+        type: 'conversation.updated',
+        tenantId,
+        unitId,
+        conversationId: conversation.id,
+        payload: { mode: conversation.mode, assigneeId: conversation.assigneeId },
+        at: new Date().toISOString(),
+      })
+    const run =
+      changed && target === 'ai' ? await this.replyToPending(tenantId, conversation.id) : null
+    return {
+      handled: true,
+      reason: `phone_command:${command}`,
+      tenantId,
+      unitId,
+      conversationId: conversation.id,
+      contactId,
+      run,
+    }
+  }
+
+  /**
+   * The agent is back after a person had the conversation: replies to the customer's last message
+   * when nobody answered it yet. Earlier unanswered messages are already in the agent's history.
+   */
+  async answerPending(tenantId: string, conversationId: string): Promise<AgentRunResult | null> {
+    await this.deps.warmTenant?.(tenantId)
+    return runWithTenant(tenantId, () => this.replyToPending(tenantId, conversationId))
+  }
+
+  private async replyToPending(
+    tenantId: string,
+    conversationId: string,
+  ): Promise<AgentRunResult | null> {
+    const { db } = this.deps
+    const conversation = await db.conversation.findFirst({
+      where: { id: conversationId, tenantId },
+      select: { unitId: true, mode: true, leadId: true },
+    })
+    if (conversation?.mode !== 'ai') return null
+    const last = await db.message.findFirst({
+      where: { conversationId, type: { not: 'reaction' } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, direction: true, text: true, transcript: true },
+    })
+    if (last?.direction !== 'inbound') return null
+    const run = await this.orchestrator.run({
+      tenantId,
+      unitId: conversation.unitId,
+      conversationId,
+      inboundMessageId: last.id,
+      text: last.text?.trim() || last.transcript?.trim() || '[mensagem sem texto]',
+      kind: 'reply',
+    })
+    await this.realtime?.publish({
+      type: 'agent.run',
+      tenantId,
+      unitId: conversation.unitId,
+      conversationId,
+      leadId: conversation.leadId ?? undefined,
+      payload: {
+        runId: run.runId,
+        decision: run.decision,
+        reply: run.reply,
+        outboundMessageId: run.outboundMessageId,
+      },
+      at: new Date().toISOString(),
+    })
+    return run
+  }
+
+  /** Each channel talks to its own provider (Meta Cloud API, QR-code gateway, …). */
+  private messagingOf(channel: ResolvedChannel) {
+    const { providers } = this.deps
+    return providers.messagingFor
+      ? providers.messagingFor({
+          provider: channel.provider,
+          externalId: channel.externalId,
+          config: channel.config,
+        })
+      : providers.messaging
+  }
+
   private async storeMedia(
     tenantId: string,
     messageId: string,
@@ -459,15 +600,7 @@ export class InboundProcessor {
   ) {
     const { providers, db } = this.deps
     if (!event.media) return null
-    // Each channel downloads from its own provider (Meta Cloud API, QR-code gateway, …)
-    const messaging = providers.messagingFor
-      ? providers.messagingFor({
-          provider: channel.provider,
-          externalId: channel.externalId,
-          config: channel.config,
-        })
-      : providers.messaging
-    const media = await messaging.downloadMedia(event.media.providerMediaId)
+    const media = await this.messagingOf(channel).downloadMedia(event.media.providerMediaId)
     const ext = (media.mimeType.split('/')[1] ?? 'bin').split(';')[0]
     const key = `media/${tenantId}/${messageId}.${ext}`
     await providers.storage.put(key, media.buffer, media.mimeType)

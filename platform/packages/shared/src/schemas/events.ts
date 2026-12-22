@@ -4,6 +4,7 @@ export const DOMAIN_EVENT_TYPES = [
   'conversation.opened',
   'conversation.closed',
   'conversation.mode_changed',
+  'conversation.cleared',
   'message.received',
   'message.sent',
   'message.status_changed',

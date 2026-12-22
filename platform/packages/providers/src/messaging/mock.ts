@@ -73,6 +73,10 @@ export class MockMessagingProvider implements MessagingProvider {
   async sendLocation(msg: OutboundLocation): Promise<SendResult> {
     return this.record('location', msg.to, msg)
   }
+  readonly deleted: Array<{ to: string; providerMessageId: string }> = []
+  async deleteMessage(msg: { to: string; providerMessageId: string }): Promise<void> {
+    this.deleted.push(msg)
+  }
   async markRead(): Promise<void> {}
   async downloadMedia(providerMediaId: string): Promise<DownloadedMedia> {
     return { buffer: Buffer.from(`mock-media:${providerMediaId}`), mimeType: 'audio/ogg' }
