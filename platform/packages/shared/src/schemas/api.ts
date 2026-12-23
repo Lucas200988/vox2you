@@ -91,6 +91,11 @@ export const OfferInputSchema = z.object({
   installmentValue: z.number().nonnegative().nullable().optional(),
   conditions: z.string().optional(),
   paymentMethods: z.array(z.string()).default([]),
+  /** Checkout link of this offer in the school's payment system (https only); empty removes it */
+  paymentUrl: z
+    .union([z.string().trim().url().startsWith('https://').max(600), z.literal('')])
+    .nullable()
+    .optional(),
   maxDiscountPct: z.number().min(0).max(100).default(0),
   discountRequiresApproval: z.boolean().default(true),
   validFrom: z.string().datetime().nullable().optional(),
@@ -204,6 +209,8 @@ export const AgentSettingsInputSchema = z.object({
   visitLabel: z.string().min(3).max(120).optional(),
   /** Sent with every booking confirmation: where to go, what to bring, parking, how long it takes */
   visitInstructions: z.string().max(500).nullable().optional(),
+  /** Closer mode: sent with every payment link (how to pay, what happens after) */
+  paymentInstructions: z.string().max(500).nullable().optional(),
   persona: z.string().nullable().optional(),
   tone: z.string().nullable().optional(),
   models: z.record(z.string(), z.string()).optional(),
@@ -221,6 +228,18 @@ export const AgentSettingsInputSchema = z.object({
   imageUnderstanding: z.boolean().optional(),
   /** Let the agent react with an emoji to the customer's message, now and then */
   reactions: z.boolean().optional(),
+})
+
+/** Key of an agent inside a unit ("default" = the main one). Lowercase letters, digits and dashes. */
+export const AgentProfileSchema = z
+  .string()
+  .regex(/^[a-z0-9-]{1,24}$/)
+  .default('default')
+
+/** A new agent for a unit: its own name, sales mode, playbook and WhatsApp number */
+export const AgentCreateSchema = z.object({
+  agentName: z.string().trim().min(2).max(40),
+  salesMode: z.enum(SALES_MODES).default('closer'),
 })
 
 export const CopilotRequestSchema = z.object({

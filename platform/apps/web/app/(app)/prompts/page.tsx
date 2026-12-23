@@ -15,6 +15,7 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui/primitives'
+import { AgentPicker, MAIN_AGENT, profileQuery } from '@/components/settings/agent-picker'
 
 interface Version {
   id: string
@@ -38,6 +39,7 @@ interface Brain {
   toneGuidelines: string[]
   discoveryQuestions: string[]
   buyingTriggers: string[]
+  salesTriggers: string[]
   objections: Array<{
     key: string
     triggers: string[]
@@ -280,9 +282,21 @@ function PromptsTab() {
   )
 }
 
+/** Each agent has its own playbook: the picker chooses whose is on screen. */
 function BrainTab() {
+  const { unitId } = useSession()
+  const [profile, setProfile] = useState(MAIN_AGENT)
+  return (
+    <div className="space-y-4">
+      <AgentPicker unitId={unitId} value={profile} onChange={setProfile} />
+      <BrainEditor key={profile} profile={profile} />
+    </div>
+  )
+}
+
+function BrainEditor({ profile }: { profile: string }) {
   const { unitId, can } = useSession()
-  const key = unitId ? `sales-brain?unitId=${unitId}` : null
+  const key = unitId ? `sales-brain?unitId=${unitId}${profileQuery(profile)}` : null
   const { data } = useApi<{
     brain: Brain
     defaults?: Brain
@@ -312,7 +326,7 @@ function BrainTab() {
     <Field label={label}>
       <Textarea
         rows={rows}
-        value={lines(brain[field] as string[])}
+        value={lines((brain[field] as string[] | undefined) ?? [])}
         onChange={(e) => setBrain({ ...brain, [field]: parse(e.target.value) })}
       />
     </Field>
@@ -333,6 +347,18 @@ function BrainTab() {
           {L('Diretrizes de tom (uma por linha)', 'toneGuidelines')}
           {L('Perguntas de descoberta', 'discoveryQuestions')}
           {L('Gatilhos de compra', 'buyingTriggers')}
+          <div className="md:col-span-2">
+            <Field
+              label="Gatilhos de venda autorizados (um por linha)"
+              hint="Frases de fechamento que o vendedor completo pode usar, uma por mensagem. Só escreva o que é verdade: prazo, tabela e campanha precisam existir. Vagas e datas de turma ele tira sozinho do catálogo."
+            >
+              <Textarea
+                rows={5}
+                value={lines(brain.salesTriggers ?? [])}
+                onChange={(e) => setBrain({ ...brain, salesTriggers: parse(e.target.value) })}
+              />
+            </Field>
+          </div>
           {L('Provas', 'proofPoints')}
           {L('Histórias', 'stories')}
           {L('Regras comerciais', 'commercialRules')}
@@ -531,7 +557,7 @@ function BrainTab() {
             title="Substitui o conteúdo do editor pelo playbook mais recente da plataforma. Nada é salvo até você salvar ou publicar."
             onClick={() => {
               setBrain(data.defaults!)
-              setChangelog('Playbook SDR atualizado (padrão da plataforma)')
+              setChangelog('Playbook padrão da plataforma')
               toast.show(
                 'Playbook padrão carregado no editor. Revise e clique em Salvar e publicar.',
               )
@@ -547,6 +573,7 @@ function BrainTab() {
             try {
               await api.post('sales-brain/versions', {
                 unitId,
+                profile,
                 content: brain,
                 changelog: changelog || undefined,
               })
@@ -565,6 +592,7 @@ function BrainTab() {
             try {
               const v = await api.post<{ id: string }>('sales-brain/versions', {
                 unitId,
+                profile,
                 content: brain,
                 changelog: changelog || 'publicação',
               })

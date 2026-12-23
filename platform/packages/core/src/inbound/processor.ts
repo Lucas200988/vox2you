@@ -494,7 +494,7 @@ export class InboundProcessor {
     try {
       const stored = await this.storeMedia(tenantId, messageId, event, channel)
       if (!stored) return null
-      const settings = await loadAgentSettings(db, unitId, providers.models)
+      const settings = await loadAgentSettings(db, unitId, providers.models, channel.agentProfile)
       if (!settings.imageUnderstanding) return null
       const mediaType = stored.media.mimeType.split(';')[0]!.trim().toLowerCase()
       if (!VISION_TYPES.has(mediaType) || stored.media.buffer.length > MAX_VISION_BYTES) return null

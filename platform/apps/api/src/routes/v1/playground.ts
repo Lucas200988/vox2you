@@ -14,6 +14,11 @@ const RunSchema = z.object({
   text: z.string().min(1).max(4000),
   /** Existing sandbox conversation id to continue; omit to start a new one */
   conversationId: z.string().uuid().optional(),
+  /** Which of the unit's agents answers a new conversation (default: the main one) */
+  profile: z
+    .string()
+    .regex(/^[a-z0-9-]{1,24}$/)
+    .optional(),
   persona: z.string().optional(),
   promptVersion: z.number().int().optional(),
   model: z.string().optional(),
@@ -29,8 +34,12 @@ const RunSchema = z.object({
 export const playgroundRoutes: FastifyPluginAsync = async (app) => {
   const db = app.ctx.db
 
-  const sandboxConversation = (auth: TenantContext, unitId: string, conversationId?: string) =>
-    openSandboxConversation(db, auth, unitId, { conversationId })
+  const sandboxConversation = (
+    auth: TenantContext,
+    unitId: string,
+    conversationId?: string,
+    profile?: string,
+  ) => openSandboxConversation(db, auth, unitId, { conversationId, profile })
 
   app.post(
     '/run',
@@ -38,7 +47,12 @@ export const playgroundRoutes: FastifyPluginAsync = async (app) => {
     async (req) => {
       const body = req.body as z.infer<typeof RunSchema>
       const auth = req.auth!
-      const conversation = await sandboxConversation(auth, body.unitId, body.conversationId)
+      const conversation = await sandboxConversation(
+        auth,
+        body.unitId,
+        body.conversationId,
+        body.profile,
+      )
       const conversations = new ConversationService(db)
       if (body.facts?.length && conversation.leadId)
         await db.$transaction((tx) =>

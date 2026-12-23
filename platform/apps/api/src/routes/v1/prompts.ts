@@ -1,13 +1,14 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import {
+  AgentProfileSchema,
   PROMPT_KEYS,
   PromptVersionInputSchema,
   SalesBrainSchema,
   type PromptKey,
 } from '@vox/shared'
 import {
-  DEFAULT_SALES_BRAIN,
+  loadAgentSettings,
   PromptAdminService,
   SalesBrainService,
   PromptImprovementService,
@@ -99,18 +100,26 @@ export const promptRoutes: FastifyPluginAsync = async (app) => {
         querystring: z.object({
           unitId: z.string().uuid(),
           env: z.enum(['production', 'staging']).optional(),
+          profile: AgentProfileSchema,
         }),
       },
       preHandler: app.requireAuth('prompts:read'),
     },
     async (req) => {
-      const q = req.query as { unitId: string; env?: 'production' | 'staging' }
-      const current = await brain.resolve(q.unitId, q.env)
+      const q = req.query as { unitId: string; env?: 'production' | 'staging'; profile: string }
+      // each agent has its own playbook; the default one follows the agent's sales mode
+      const { salesMode } = await loadAgentSettings(
+        app.ctx.db,
+        q.unitId,
+        app.ctx.providers.models,
+        q.profile,
+      )
+      const current = await brain.resolve(q.unitId, q.env, q.profile, salesMode)
       // defaults: the platform's latest playbook, so an admin can load it into the editor and publish it
       return {
         ...current,
-        versions: await brain.list(req.auth!, q.unitId),
-        defaults: DEFAULT_SALES_BRAIN,
+        versions: await brain.list(req.auth!, q.unitId, q.profile),
+        defaults: SalesBrainService.defaultsFor(salesMode),
       }
     },
   )
@@ -124,13 +133,19 @@ export const promptRoutes: FastifyPluginAsync = async (app) => {
           unitId: z.string().uuid(),
           content: SalesBrainSchema,
           changelog: z.string().optional(),
+          profile: AgentProfileSchema,
         }),
       },
       preHandler: app.requireAuth('prompts:write'),
     },
     async (req) => {
-      const body = req.body as { unitId: string; content: unknown; changelog?: string }
-      return brain.createDraft(req.auth!, body.unitId, body.content, body.changelog)
+      const body = req.body as {
+        unitId: string
+        content: unknown
+        changelog?: string
+        profile: string
+      }
+      return brain.createDraft(req.auth!, body.unitId, body.content, body.changelog, body.profile)
     },
   )
 

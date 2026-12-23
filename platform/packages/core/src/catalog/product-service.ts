@@ -108,6 +108,8 @@ export class ProductService {
           installmentValue: o.installmentValue !== null ? Number(o.installmentValue) : null,
           conditions: o.conditions,
           paymentMethods: o.paymentMethods,
+          /** Never rendered into the prompt: the system attaches it when the lead decides to enroll */
+          paymentUrl: o.paymentUrl,
           maxDiscountPct: Number(o.maxDiscountPct),
           discountRequiresApproval: o.discountRequiresApproval,
           validTo: o.validTo?.toISOString() ?? null,

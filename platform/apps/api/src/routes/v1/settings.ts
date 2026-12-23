@@ -1,19 +1,37 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import type { Prisma } from '@vox/db'
-import { AgentSettingsInputSchema, ROLES, parseCoordinates } from '@vox/shared'
+import {
+  AgentCreateSchema,
+  AgentProfileSchema,
+  AgentSettingsInputSchema,
+  ROLES,
+  parseCoordinates,
+} from '@vox/shared'
 import { checkIntegration } from '@vox/providers'
 import {
   DEFAULT_SCORING_WEIGHTS,
   NotFoundError,
   ValidationError,
+  agentProfileKey,
   hashPassword,
   integrationKind,
+  listUnitAgents,
   loadAgentSettings,
   loadFollowUpPolicy,
 } from '@vox/core'
 
 const UnitQuery = z.object({ unitId: z.string().uuid() })
+/** Agent settings are per unit and agent; without `profile` it is the unit's main agent */
+const AgentQuery = UnitQuery.extend({ profile: AgentProfileSchema })
+
+const NEW_AGENT_PERSONA = {
+  closer:
+    'Consultor de matrículas da VOX: alegre, seguro e atencioso. Conduz a conversa do primeiro oi até a matrícula com excelência no atendimento e fala como uma pessoa real no WhatsApp.',
+  sdr: 'Consultor comercial da VOX: acolhedor, direto e entusiasmado com comunicação. Fala como uma pessoa real no WhatsApp.',
+} as const
+const NEW_AGENT_TONE =
+  'Frases curtas, calor humano, zero robotismo, no máximo um emoji quando natural.'
 
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
   const db = app.ctx.db
@@ -82,25 +100,143 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
   app.get(
     '/agent-settings',
     {
+      schema: { tags: ['settings'], querystring: AgentQuery },
+      preHandler: app.requireAuth('settings:read'),
+    },
+    async (req) => {
+      const { unitId, profile } = req.query as z.infer<typeof AgentQuery>
+      const row = await db.agentSettings.findUnique({
+        where: { unitId_profile: { unitId, profile } },
+      })
+      if (!row && profile !== 'default') throw new NotFoundError('Agent', profile)
+      const resolved = await loadAgentSettings(db, unitId, app.ctx.providers.models, profile)
+      return { row, resolved, defaults: app.ctx.providers.models }
+    },
+  )
+
+  /** The unit's agents (the main one first), each with the WhatsApp number linked to it by QR code. */
+  app.get(
+    '/agents',
+    {
       schema: { tags: ['settings'], querystring: UnitQuery },
       preHandler: app.requireAuth('settings:read'),
     },
     async (req) => {
       const { unitId } = req.query as { unitId: string }
-      const row = await db.agentSettings.findUnique({ where: { unitId } })
-      const resolved = await loadAgentSettings(db, unitId, app.ctx.providers.models)
-      return { row, resolved, defaults: app.ctx.providers.models }
+      const unit = await db.unit.findFirst({
+        where: { id: unitId, tenantId: req.auth!.tenantId },
+        select: { id: true },
+      })
+      if (!unit) throw new NotFoundError('Unit', unitId)
+      const [agents, channels] = await Promise.all([
+        listUnitAgents(db, unitId),
+        db.channel.findMany({
+          where: { unitId, kind: 'whatsapp', provider: 'evolution' },
+          select: { agentProfile: true, status: true, config: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ])
+      return {
+        items: agents.map((a) => {
+          const ch = channels.find((c) => c.agentProfile === a.profile)
+          return {
+            ...a,
+            whatsapp: ch
+              ? {
+                  status: ch.status,
+                  phone: (ch.config as { phone?: string } | null)?.phone ?? null,
+                }
+              : null,
+          }
+        }),
+      }
+    },
+  )
+
+  /**
+   * A new agent for the unit, with its own name, sales mode, playbook and (once linked) WhatsApp
+   * number. Opening hours, models and visit details start as a copy of the main agent's.
+   */
+  app.post(
+    '/agents',
+    {
+      schema: { tags: ['settings'], querystring: UnitQuery, body: AgentCreateSchema },
+      preHandler: app.requireAuth('settings:write'),
+    },
+    async (req) => {
+      const { unitId } = req.query as { unitId: string }
+      const unit = await db.unit.findFirst({ where: { id: unitId, tenantId: req.auth!.tenantId } })
+      if (!unit) throw new NotFoundError('Unit', unitId)
+      const body = req.body as z.infer<typeof AgentCreateSchema>
+      const profile = agentProfileKey(body.agentName)
+      if (!profile)
+        throw new ValidationError('Escolha outro nome para o agente (use letras ou números)')
+      const taken = await db.agentSettings.findUnique({
+        where: { unitId_profile: { unitId, profile } },
+        select: { id: true },
+      })
+      if (taken) throw new ValidationError(`Já existe um agente "${body.agentName}" nesta unidade`)
+      const main = await db.agentSettings.findUnique({
+        where: { unitId_profile: { unitId, profile: 'default' } },
+      })
+      const mainExtra = (main?.extra as Record<string, unknown> | null) ?? {}
+      const created = await db.agentSettings.create({
+        data: {
+          unitId,
+          profile,
+          enabled: true,
+          agentName: body.agentName,
+          persona: NEW_AGENT_PERSONA[body.salesMode],
+          tone: main?.tone ?? NEW_AGENT_TONE,
+          models: (main?.models ?? {}) as Prisma.InputJsonValue,
+          handoffRules: (main?.handoffRules ?? {}) as Prisma.InputJsonValue,
+          businessHours: (main?.businessHours ?? {}) as Prisma.InputJsonValue,
+          outOfHoursMessage: main?.outOfHoursMessage ?? null,
+          ...(main
+            ? {
+                maxReplyChars: main.maxReplyChars,
+                maxQuestionsPerReply: main.maxQuestionsPerReply,
+                minConfidence: main.minConfidence,
+                autoStageTransitions: main.autoStageTransitions,
+              }
+            : {}),
+          extra: {
+            salesMode: body.salesMode,
+            ...(mainExtra['visitLabel'] ? { visitLabel: mainExtra['visitLabel'] } : {}),
+            ...(mainExtra['visitInstructions']
+              ? { visitInstructions: mainExtra['visitInstructions'] }
+              : {}),
+            ...(mainExtra['imageUnderstanding'] !== undefined
+              ? { imageUnderstanding: mainExtra['imageUnderstanding'] }
+              : {}),
+            ...(mainExtra['reactions'] !== undefined ? { reactions: mainExtra['reactions'] } : {}),
+            voiceReplies: false,
+          } as Prisma.InputJsonValue,
+        },
+      })
+      await db.auditLog.create({
+        data: {
+          tenantId: req.auth!.tenantId,
+          userId: req.auth!.userId ?? null,
+          actor: req.auth!.actor,
+          action: 'agent_settings.create',
+          entityType: 'agent_settings',
+          entityId: created.id,
+          after: { profile, ...body } as Prisma.InputJsonValue,
+        },
+      })
+      return { profile, agentName: created.agentName, salesMode: body.salesMode }
     },
   )
 
   app.put(
     '/agent-settings',
     {
-      schema: { tags: ['settings'], querystring: UnitQuery, body: AgentSettingsInputSchema },
+      schema: { tags: ['settings'], querystring: AgentQuery, body: AgentSettingsInputSchema },
       preHandler: app.requireAuth('settings:write'),
     },
     async (req) => {
-      const { unitId } = req.query as { unitId: string }
+      const { unitId, profile } = req.query as z.infer<typeof AgentQuery>
       const unit = await db.unit.findFirst({ where: { id: unitId, tenantId: req.auth!.tenantId } })
       if (!unit) throw new NotFoundError('Unit', unitId)
       const body = req.body as z.infer<typeof AgentSettingsInputSchema>
@@ -108,6 +244,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         salesMode,
         visitLabel,
         visitInstructions,
+        paymentInstructions,
         voiceReplies,
         voiceName,
         imageUnderstanding,
@@ -116,14 +253,17 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       } = body
       // salesMode / visitLabel / visitInstructions live in the `extra` JSON column; merge so other extra keys survive
       const current = await db.agentSettings.findUnique({
-        where: { unitId },
+        where: { unitId_profile: { unitId, profile } },
         select: { extra: true },
       })
+      // only the main agent is created on first save; the others are created with POST /agents
+      if (!current && profile !== 'default') throw new NotFoundError('Agent', profile)
       const extra = {
         ...((current?.extra as Record<string, unknown> | null) ?? {}),
         ...(salesMode !== undefined ? { salesMode } : {}),
         ...(visitLabel !== undefined ? { visitLabel } : {}),
         ...(visitInstructions !== undefined ? { visitInstructions } : {}),
+        ...(paymentInstructions !== undefined ? { paymentInstructions } : {}),
         ...(voiceReplies !== undefined ? { voiceReplies } : {}),
         ...(voiceName !== undefined ? { voiceName } : {}),
         ...(imageUnderstanding !== undefined ? { imageUnderstanding } : {}),
@@ -137,9 +277,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         businessHours: body.businessHours as Prisma.InputJsonValue | undefined,
       }
       const updated = await db.agentSettings.upsert({
-        where: { unitId },
+        where: { unitId_profile: { unitId, profile } },
         update: data,
-        create: { unitId, ...data },
+        create: { unitId, profile, ...data },
       })
       await db.auditLog.create({
         data: {
@@ -566,7 +706,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         await Promise.all([
           app.ctx.resolver.resolve(tenantId),
           app.ctx.integrations.list(tenantId, unitId),
-          db.agentSettings.findUnique({ where: { unitId } }),
+          db.agentSettings.findUnique({
+            where: { unitId_profile: { unitId, profile: 'default' } },
+          }),
           db.knowledgeDocument.count({ where: { tenantId, ingestStatus: 'ready' } }),
           db.product.count({ where: { tenantId } }),
           db.messageTemplate.count({ where: { tenantId } }),

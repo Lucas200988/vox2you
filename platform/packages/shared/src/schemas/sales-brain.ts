@@ -37,6 +37,11 @@ export const SalesBrainSchema = z.object({
   toneGuidelines: z.array(z.string()).default([]),
   discoveryQuestions: z.array(z.string()).default([]),
   buyingTriggers: z.array(z.string()).default([]),
+  /**
+   * Closing triggers the school authorizes right now (campaign, price table, bonus). The agent may
+   * use only these, so each one must be true while it is listed.
+   */
+  salesTriggers: z.array(z.string()).default([]),
   personas: z.array(PersonaSchema).default([]),
   signals: z.array(SignalSchema).default([]),
   objections: z.array(ObjectionSchema).default([]),

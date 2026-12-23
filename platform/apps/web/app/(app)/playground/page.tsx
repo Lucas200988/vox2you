@@ -9,6 +9,7 @@ import type { AgentRunRow } from '@/lib/types'
 import { Badge, Button, Field, Input, Select, Textarea } from '@/components/ui/primitives'
 import { RunDetails } from '@/components/inbox/audit-drawer'
 import { LabPanel } from '@/components/playground/lab-panel'
+import { AgentPicker, MAIN_AGENT } from '@/components/settings/agent-picker'
 
 interface RunResult {
   conversationId: string
@@ -53,6 +54,7 @@ function parseFacts(raw: string): Array<{ key: string; value: string }> {
 
 export default function PlaygroundPage() {
   const { unitId } = useSession()
+  const [profile, setProfile] = useState(MAIN_AGENT)
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<
     Array<{ role: 'customer' | 'agent'; text: string; meta?: string }>
@@ -80,6 +82,7 @@ export default function PlaygroundPage() {
         unitId,
         text: customer,
         conversationId: conversationId ?? undefined,
+        profile: profile === MAIN_AGENT ? undefined : profile,
         persona: persona || undefined,
         promptVersion: promptVersion ? Number(promptVersion) : undefined,
         model: model || undefined,
@@ -113,6 +116,17 @@ export default function PlaygroundPage() {
           Simule conversas antes de publicar mudanças. Nada é enviado ao WhatsApp; o lead fica em um
           sandbox.
         </p>
+        <AgentPicker
+          unitId={unitId}
+          value={profile}
+          onChange={(p) => {
+            // a conversation belongs to one agent: switching starts a new one
+            setProfile(p)
+            setConversationId(null)
+            setMessages([])
+            setLast(null)
+          }}
+        />
         <Field label="Ambiente de prompts">
           <Select value={env} onChange={(e) => setEnv(e.target.value as 'production' | 'staging')}>
             <option value="production">produção</option>
