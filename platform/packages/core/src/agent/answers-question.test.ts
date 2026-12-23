@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { answersAgentQuestion } from './orchestrator.js'
+import { answersAgentQuestion, groundedConfidence } from './orchestrator.js'
 
 const msg = (
   direction: 'inbound' | 'outbound',
@@ -41,5 +41,29 @@ describe('answersAgentQuestion', () => {
       ]),
     ).toBe(false)
     expect(answersAgentQuestion([msg('inbound', 'oi')])).toBe(false)
+  })
+})
+
+describe('groundedConfidence', () => {
+  const base = {
+    confidence: 0.85,
+    needsKnowledge: true,
+    knowledgeHits: 0,
+    answeringAgentQuestion: false,
+  }
+
+  it('caps an informational answer that found nothing in the knowledge base', () => {
+    expect(groundedConfidence(base)).toBe(0.5)
+    expect(groundedConfidence({ ...base, confidence: 0.3 })).toBe(0.3)
+  })
+
+  it('leaves the confidence alone when knowledge was found or none was needed', () => {
+    expect(groundedConfidence({ ...base, knowledgeHits: 2 })).toBe(0.85)
+    expect(groundedConfidence({ ...base, needsKnowledge: false })).toBe(0.85)
+  })
+
+  it('does not cap a short answer to the question the agent just asked', () => {
+    // "1 a 1" after "falar com a equipe, apresentar projetos ou conversar 1 a 1?"
+    expect(groundedConfidence({ ...base, answeringAgentQuestion: true })).toBe(0.85)
   })
 })
