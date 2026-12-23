@@ -7,6 +7,7 @@ import { api, useApi } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, Card, Field, Input, Textarea, useToast } from '@/components/ui/primitives'
+import { useAgents } from './agent-picker'
 import { WhatsAppQrCard } from './whatsapp-qr-card'
 
 interface FieldDef {
@@ -69,6 +70,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function IntegrationsTab({ onGoTo }: { onGoTo?: (tab: string) => void }) {
   const { unitId } = useSession()
+  const agents = useAgents(unitId)
   const key = unitId ? `integrations?unitId=${unitId}` : 'integrations'
   const { data } = useApi<{
     kinds: KindDef[]
@@ -132,7 +134,21 @@ export function IntegrationsTab({ onGoTo }: { onGoTo?: (tab: string) => void }) 
         </Card>
       )}
 
-      <WhatsAppQrCard unitId={unitId} toast={toast} onChanged={refresh} />
+      {/* one number per agent: each card links the chip that agent answers on */}
+      {agents.length > 1 ? (
+        agents.map((a) => (
+          <WhatsAppQrCard
+            key={a.profile}
+            unitId={unitId}
+            toast={toast}
+            onChanged={refresh}
+            profile={a.profile}
+            agentName={a.agentName}
+          />
+        ))
+      ) : (
+        <WhatsAppQrCard unitId={unitId} toast={toast} onChanged={refresh} />
+      )}
 
       <Card title="Providers em uso para esta conta">
         <div className="grid gap-2 md:grid-cols-3">

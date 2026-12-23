@@ -69,6 +69,18 @@ export const AgentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reschedule_appointment'), isoStart: z.string() }),
   /** Cancels the lead's upcoming appointment (the agent should offer to rebook) */
   z.object({ type: z.literal('cancel_appointment'), reason: z.string().optional() }),
+  /**
+   * Closer mode: the lead decided to enroll. The system picks the amount and the checkout link from
+   * the catalog offer and attaches them to the reply; the model never writes amounts or links here.
+   */
+  z.object({
+    type: z.literal('send_payment_link'),
+    productSlug: z.string(),
+    /** Offer name as shown in the catalog, when the product has more than one */
+    offerName: z.string().optional(),
+    /** Class the lead chose, by its name in the catalog */
+    className: z.string().optional(),
+  }),
 ])
 export type AgentAction = z.infer<typeof AgentActionSchema>
 

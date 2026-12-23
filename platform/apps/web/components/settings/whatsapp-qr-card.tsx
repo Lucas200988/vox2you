@@ -42,21 +42,30 @@ export function WhatsAppQrCard({
   unitId,
   toast,
   onChanged,
+  profile = 'default',
+  agentName,
 }: {
   unitId: string | null
   toast: ReturnType<typeof useToast>
   onChanged: () => Promise<void>
+  /** Which agent answers on this number (the main one when omitted) */
+  profile?: string
+  /** Shown in the title when the unit has more than one agent */
+  agentName?: string
 }) {
   const [busy, setBusy] = useState(false)
   const waiting = useRef(false)
-  const key = unitId ? `whatsapp-qr/status?unitId=${unitId}` : null
+  const q = `unitId=${unitId}${profile === 'default' ? '' : `&profile=${encodeURIComponent(profile)}`}`
+  const key = unitId ? `whatsapp-qr/status?${q}` : null
   const { data, error } = useApi<QrState>(key, {
     refreshInterval: (latest) => (latest?.status === 'waiting_qr' ? 3000 : 0),
     onSuccess: (latest) => {
       if (latest.status === 'waiting_qr') waiting.current = true
       else if (latest.status === 'connected' && waiting.current) {
         waiting.current = false
-        toast.show(`WhatsApp conectado: ${fmtPhone(latest.phone)}`)
+        toast.show(
+          `WhatsApp ${agentName ? `de ${agentName} ` : ''}conectado: ${fmtPhone(latest.phone)}`,
+        )
         void onChanged()
       }
     },
@@ -70,7 +79,7 @@ export function WhatsAppQrCard({
   const run = async (path: 'connect' | 'logout') => {
     setBusy(true)
     try {
-      const r = await api.post<QrState>(`whatsapp-qr/${path}?unitId=${unitId}`)
+      const r = await api.post<QrState>(`whatsapp-qr/${path}?${q}`)
       if (r.status === 'waiting_qr') waiting.current = true
       await mutate(key, r, { revalidate: false })
       if (path === 'logout') toast.show('WhatsApp desconectado deste CRM')
@@ -86,7 +95,7 @@ export function WhatsAppQrCard({
     <Card
       title={
         <span className="flex items-center gap-2">
-          <QrCode className="h-4 w-4" /> WhatsApp (QR Code)
+          <QrCode className="h-4 w-4" /> WhatsApp (QR Code){agentName ? ` · ${agentName}` : ''}
         </span>
       }
       actions={<Badge tone={badge.tone}>{badge.label}</Badge>}
@@ -171,7 +180,9 @@ export function WhatsAppQrCard({
                 </span>
               ) : (
                 <span>
-                  Conecte um número de WhatsApp lendo um QR Code com o celular da unidade.
+                  {agentName
+                    ? `Conecte o número em que ${agentName} vai atender, lendo um QR Code com o celular desse chip.`
+                    : 'Conecte um número de WhatsApp lendo um QR Code com o celular da unidade.'}
                 </span>
               )}
             </div>

@@ -75,6 +75,7 @@ const catalog: AgentCatalog = [
         maxDiscountPct: 10,
         discountRequiresApproval: true,
         validTo: null,
+        paymentUrl: null,
         display: 'R$ 3.990,00 ou 12x de R$ 332,50',
       },
     ],
@@ -214,5 +215,65 @@ describe('runGuardrails', () => {
       reply: 'Perfeito, às 15:00 então.',
     })
     expect(r.ok).toBe(true)
+  })
+})
+
+describe('runGuardrails (links, seats and course load)', () => {
+  const closer = { ...base, salesMode: 'closer' as const }
+  const codes = (reply: string, extra: Partial<Parameters<typeof runGuardrails>[0]> = {}) =>
+    runGuardrails({ ...closer, ...extra, reply }).issues.map((i) => i.code)
+
+  it('blocks a link the system did not provide', () => {
+    const r = runGuardrails({
+      ...closer,
+      reply: 'Que alegria! Segue o link da matrícula: https://pagamento-vox.com/academy',
+    })
+    expect(r.ok).toBe(false)
+    expect(r.issues.map((i) => i.code)).toContain('unsupported_link')
+    expect(codes('Acesse www.voxcuiaba.com.br para ver mais.')).toContain('unsupported_link')
+  })
+  it('lets through a link the admin wrote or one already in the conversation', () => {
+    expect(
+      codes('O estacionamento fica aqui: https://maps.app.goo.gl/abc123.', {
+        trustedText: 'Estacionamento conveniado: https://maps.app.goo.gl/abc123',
+      }),
+    ).not.toContain('unsupported_link')
+    expect(
+      codes('É esse mesmo link que te mandei: https://pay.vox.com.br/academy', {
+        memory: {
+          ...memory,
+          recent: [
+            {
+              id: '3',
+              direction: 'outbound',
+              authorType: 'agent',
+              text: 'Link para garantir a sua vaga:\nhttps://pay.vox.com.br/academy',
+              createdAt: new Date(),
+            },
+          ],
+        },
+      }),
+    ).not.toContain('unsupported_link')
+  })
+  it('accepts only the seats left that the catalog shows for a class', () => {
+    expect(codes('A turma da noite tem 3 vagas e começa às 19:00.')).not.toContain(
+      'unsupported_seats',
+    )
+    for (const reply of [
+      'Corre que só restam 2 vagas nessa turma.',
+      'Temos apenas 5 vagas para a turma da noite.',
+      'Sobraram 4 vagas, quer garantir a sua?',
+    ])
+      expect(codes(reply), reply).toContain('unsupported_seats')
+    // the customer's own order is not a claim about seats left
+    expect(codes('Perfeito, então são 2 vagas: a sua e a da sua esposa.')).not.toContain(
+      'unsupported_seats',
+    )
+  })
+  it('does not read a course load as a clock time', () => {
+    expect(
+      codes('O Intensivox tem 16h de aula em um fim de semana, e o Academy são 3h por semana.'),
+    ).not.toContain('unsupported_time')
+    expect(codes('A aula começa às 16h.')).toContain('unsupported_time')
   })
 })

@@ -196,7 +196,13 @@ describe.skipIf(!RUN)('Vertical slice: WhatsApp inbound → CRM → agent → ou
       where: { leadId: res.leadId, status: 'scheduled' },
     })
     expect(fu).toBeTruthy()
-    expect(fu!.scheduledAt.getTime()).toBeGreaterThan(Date.now() + 10 * 864e5)
+    // "mês que vem" is the first day of next month (the mock extractor dates it that way): the
+    // follow-up must not come before it, whatever day of the month the test runs on
+    const asked = new Date()
+    asked.setMonth(asked.getMonth() + 1, 1)
+    expect(fu!.scheduledAt.toISOString().slice(0, 10) >= asked.toISOString().slice(0, 10)).toBe(
+      true,
+    )
   })
 
   it('handles B2B inquiry and complaint escalation', async () => {

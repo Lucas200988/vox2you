@@ -30,6 +30,7 @@ interface Offer {
   status: string
   validTo: string | null
   unitId: string | null
+  paymentUrl: string | null
 }
 interface ClassSchedule {
   id: string
@@ -98,20 +99,47 @@ export default function ProductsPage() {
           </p>
         </div>
         {can('manager') && (
-          <Button
-            onClick={() =>
-              setEditing({
-                category: 'course',
-                status: 'active',
-                personas: [],
-                painsSolved: [],
-                benefits: [],
-                salesArguments: [],
-              })
-            }
-          >
-            Novo produto
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              title="Atualiza a descrição, o conteúdo e os argumentos dos cursos com o material oficial da VOX. Não mexe em preços, ofertas, turmas nem links."
+              onClick={async () => {
+                if (
+                  !confirm(
+                    'Atualizar as descrições dos cursos com o material oficial da VOX?\n\nA descrição, o conteúdo, a duração e os argumentos de Academy, Master, Intensivox, In Company, Vox Time e Pós serão substituídos. Preços, ofertas, turmas e links de pagamento não mudam. Cursos que ainda não existem entram como rascunho.',
+                  )
+                )
+                  return
+                try {
+                  const r = await api.post<{ updated: string[]; created: string[] }>(
+                    'products/vox-courses',
+                  )
+                  await refresh()
+                  toast.show(
+                    `Cursos atualizados: ${r.updated.length}. Criados como rascunho: ${r.created.length}.`,
+                  )
+                } catch (e) {
+                  toast.show((e as Error).message, 'err')
+                }
+              }}
+            >
+              Carregar cursos VOX
+            </Button>
+            <Button
+              onClick={() =>
+                setEditing({
+                  category: 'course',
+                  status: 'active',
+                  personas: [],
+                  painsSolved: [],
+                  benefits: [],
+                  salesArguments: [],
+                })
+              }
+            >
+              Novo produto
+            </Button>
+          </div>
         )}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
@@ -156,6 +184,11 @@ export default function ProductsPage() {
                       <p className="font-medium">
                         {o.name} {o.status !== 'active' && <Badge tone="slate">inativa</Badge>}
                         {o.unitId === null && <Badge tone="blue">todas unidades</Badge>}
+                        {o.paymentUrl ? (
+                          <Badge tone="green">link de pagamento</Badge>
+                        ) : (
+                          <Badge tone="amber">sem link de pagamento</Badge>
+                        )}
                       </p>
                       <p className="text-muted">
                         {o.promoPrice ? (
@@ -418,6 +451,7 @@ function OfferForm({
           maxDiscountPct: num('maxDiscountPct') ?? 0,
           validTo: f.get('validTo') ? new Date(String(f.get('validTo'))).toISOString() : null,
           status: f.get('status'),
+          paymentUrl: String(f.get('paymentUrl') ?? '').trim(),
           paymentMethods: ['pix', 'card'],
         }
         try {
@@ -476,6 +510,21 @@ function OfferForm({
       <Field label="Válida até">
         <Input name="validTo" type="date" defaultValue={offer?.validTo?.slice(0, 10) ?? ''} />
       </Field>
+      <div className="md:col-span-2">
+        <Field
+          label="Link de pagamento (checkout desta oferta)"
+          hint="O vendedor completo envia este link, com o valor desta oferta, quando o cliente decide se matricular. Precisa começar com https://. Sem link, ele avisa que a equipe envia e passa a conversa para um humano."
+        >
+          <Input
+            name="paymentUrl"
+            type="url"
+            pattern="https://.+"
+            maxLength={600}
+            placeholder="https://"
+            defaultValue={offer?.paymentUrl ?? ''}
+          />
+        </Field>
+      </div>
       <div className="md:col-span-2">
         <Field label="Condições (texto que o agente pode citar)">
           <Textarea name="conditions" rows={2} defaultValue={offer?.conditions ?? ''} />

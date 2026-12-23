@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { ClassScheduleInputSchema, OfferInputSchema, ProductInputSchema } from '@vox/shared'
-import { ProductService } from '@vox/core'
+import { ProductService, loadVoxCourses } from '@vox/core'
 
 const IdParams = z.object({ id: z.string().uuid() })
 
@@ -30,14 +30,22 @@ export const productRoutes: FastifyPluginAsync = async (app) => {
     return products.update(req.auth!, (req.params as z.infer<typeof IdParams>).id, req.body as Record<string, unknown>)
   })
 
+  /**
+   * Brings the course descriptions in line with the official VOX decks (content only: no price,
+   * offer or class is touched). Courses the catalog lacks are created as drafts.
+   */
+  app.post('/vox-courses', { schema: { tags: ['catalog'] }, preHandler: app.requireAuth('products:write') }, async (req) => {
+    return loadVoxCourses(app.ctx.db, req.auth!)
+  })
+
   app.post('/:id/offers', { schema: { tags: ['catalog'], params: IdParams, body: OfferInputSchema }, preHandler: app.requireAuth('products:write') }, async (req) => {
     const body = req.body as z.infer<typeof OfferInputSchema>
-    return products.createOffer(req.auth!, (req.params as z.infer<typeof IdParams>).id, { ...body, unitId: body.unitId ?? null, validFrom: body.validFrom ? new Date(body.validFrom) : null, validTo: body.validTo ? new Date(body.validTo) : null })
+    return products.createOffer(req.auth!, (req.params as z.infer<typeof IdParams>).id, { ...body, unitId: body.unitId ?? null, paymentUrl: body.paymentUrl || null, validFrom: body.validFrom ? new Date(body.validFrom) : null, validTo: body.validTo ? new Date(body.validTo) : null })
   })
 
   app.patch('/offers/:id', { schema: { tags: ['catalog'], params: IdParams, body: OfferInputSchema.partial() }, preHandler: app.requireAuth('products:write') }, async (req) => {
     const body = req.body as Partial<z.infer<typeof OfferInputSchema>>
-    return products.updateOffer(req.auth!, (req.params as z.infer<typeof IdParams>).id, { ...body, validFrom: body.validFrom === undefined ? undefined : body.validFrom ? new Date(body.validFrom) : null, validTo: body.validTo === undefined ? undefined : body.validTo ? new Date(body.validTo) : null })
+    return products.updateOffer(req.auth!, (req.params as z.infer<typeof IdParams>).id, { ...body, paymentUrl: body.paymentUrl === undefined ? undefined : body.paymentUrl || null, validFrom: body.validFrom === undefined ? undefined : body.validFrom ? new Date(body.validFrom) : null, validTo: body.validTo === undefined ? undefined : body.validTo ? new Date(body.validTo) : null })
   })
 
   app.post('/:id/classes', { schema: { tags: ['catalog'], params: IdParams, body: ClassScheduleInputSchema }, preHandler: app.requireAuth('products:write') }, async (req) => {

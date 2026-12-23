@@ -112,7 +112,7 @@ export async function seedVox2you(db: Db, opts: SeedOptions): Promise<SeedResult
   })
 
   await db.agentSettings.upsert({
-    where: { unitId: unit.id },
+    where: { unitId_profile: { unitId: unit.id, profile: 'default' } },
     update: {},
     create: {
       unitId: unit.id,

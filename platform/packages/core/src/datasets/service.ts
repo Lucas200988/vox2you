@@ -34,6 +34,8 @@ export interface RunConfig {
   model?: string
   persona?: string
   env?: 'production' | 'staging'
+  /** Which of the unit's agents answers (default: the main one) */
+  profile?: string
 }
 export interface ItemResult {
   itemId: string
@@ -191,6 +193,7 @@ export class DatasetService {
     let conversation = await openSandboxConversation(this.db, ctx, config.unitId, {
       conversationId,
       label: config.label ?? 'Dataset',
+      profile: config.profile,
     })
     if (input.facts?.length && conversation.leadId && !conversationId) {
       await this.db.$transaction((tx) =>

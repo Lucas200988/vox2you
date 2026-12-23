@@ -32,7 +32,9 @@ export const EVOLUTION_WEBHOOK_EVENTS = [
   'QRCODE_UPDATED',
 ] as const
 
-export const evolutionInstanceName = (unitId: string) => `vox-${unitId}`
+/** One gateway instance (= one linked number) per unit and agent; the main agent keeps the bare name */
+export const evolutionInstanceName = (unitId: string, profile = 'default') =>
+  profile === 'default' ? `vox-${unitId}` : `vox-${unitId}-${profile}`
 
 export interface EvolutionGatewayConfig {
   /** Base URL of the gateway, e.g. http://evolution:8080 */

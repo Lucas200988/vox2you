@@ -7,7 +7,7 @@ import { AgentTools } from './tools/index.js'
 import type { AgentDeps } from './types.js'
 import { ProductService } from '../catalog/product-service.js'
 import { PromptRegistry } from '../prompts/registry.js'
-import { loadAgentSettings } from '../settings/agent-settings.js'
+import { conversationAgentProfile, loadAgentSettings } from '../settings/agent-settings.js'
 import type { TenantContext } from '../tenant/context.js'
 import { NotFoundError } from '../errors.js'
 
@@ -21,7 +21,7 @@ export class ConversationEvaluator {
     const { db, providers, prompts } = this.deps
     const conv = await db.conversation.findFirst({ where: { id: conversationId, tenantId: ctx.tenantId }, select: { unitId: true, leadId: true } })
     if (!conv) throw new NotFoundError('Conversation', conversationId)
-    const settings = await loadAgentSettings(db, conv.unitId, providers.models)
+    const settings = await loadAgentSettings(db, conv.unitId, providers.models, await conversationAgentProfile(db, conversationId))
     const memory = await loadMemory(db, conversationId, 60)
     const catalog = await new ProductService(db).catalogForAgent(ctx, conv.unitId)
     const prompt = await prompts.resolve(ctx.tenantId, 'evaluate.conversation')

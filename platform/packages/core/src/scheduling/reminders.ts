@@ -80,7 +80,23 @@ export class VisitReminderService {
     const tz = appt.timezone || appt.unit.timezone
     const when = formatInZone(appt.startsAt, tz, "EEEE, dd/MM 'às' HH:mm")
     const first = appt.contact.name?.trim().split(/\s+/)[0] ?? ''
-    const settings = await loadAgentSettings(this.db, appt.unitId, this.providers.models)
+    const conversation = await this.db.conversation.findFirst({
+      where: {
+        tenantId: appt.tenantId,
+        contactId: appt.contactId,
+        status: 'open',
+        channel: { kind: 'whatsapp' },
+      },
+      orderBy: { lastInboundAt: 'desc' },
+      include: { channel: true },
+    })
+    // the reminder speaks as the agent of the number the customer talks to
+    const settings = await loadAgentSettings(
+      this.db,
+      appt.unitId,
+      this.providers.models,
+      conversation?.channel.agentProfile,
+    )
     const address = appt.unit.address ? ` Endereço: ${appt.unit.address}.` : ''
     const maps = mapsLink(appt.unit)
     const greeting = first ? `${first}, ` : ''
@@ -93,17 +109,6 @@ export class VisitReminderService {
             ...(maps ? [`🗺️ Como chegar: ${maps}`] : []),
             ...(appt.unit.phone ? [`📞 Qualquer imprevisto: ${appt.unit.phone}`] : []),
           ].join('\n')
-
-    const conversation = await this.db.conversation.findFirst({
-      where: {
-        tenantId: appt.tenantId,
-        contactId: appt.contactId,
-        status: 'open',
-        channel: { kind: 'whatsapp' },
-      },
-      orderBy: { lastInboundAt: 'desc' },
-      include: { channel: true },
-    })
 
     let via: ReminderOutcome['via'] = 'task'
     if (conversation) {

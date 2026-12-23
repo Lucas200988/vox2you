@@ -8,7 +8,7 @@ import { ProductService } from '../catalog/product-service.js'
 import { KnowledgeSearchService } from '../knowledge/search-service.js'
 import { PromptRegistry } from '../prompts/registry.js'
 import { SalesBrainService } from '../sales-brain/service.js'
-import { loadAgentSettings } from '../settings/agent-settings.js'
+import { conversationAgentProfile, loadAgentSettings } from '../settings/agent-settings.js'
 import type { TenantContext } from '../tenant/context.js'
 import { assertUnitAccess } from '../tenant/context.js'
 import { NotFoundError } from '../errors.js'
@@ -32,9 +32,15 @@ export class CopilotService {
     })
     if (!conv) throw new NotFoundError('Conversation', conversationId)
     assertUnitAccess(ctx, conv.unitId)
-    const settings = await loadAgentSettings(db, conv.unitId, providers.models)
+    const profile = await conversationAgentProfile(db, conversationId)
+    const settings = await loadAgentSettings(db, conv.unitId, providers.models, profile)
     const memory = await loadMemory(db, conversationId, 16)
-    const { brain } = await new SalesBrainService(db).resolve(conv.unitId)
+    const { brain } = await new SalesBrainService(db).resolve(
+      conv.unitId,
+      'production',
+      profile,
+      settings.salesMode,
+    )
     const catalog = await new ProductService(db).catalogForAgent(ctx, conv.unitId)
     const lastCustomer =
       [...memory.recent].reverse().find((m) => m.direction === 'inbound')?.text ?? ''

@@ -93,7 +93,13 @@ export class FollowUpExecutor {
       return skip('handed_to_human')
     }
 
-    const settings = await loadAgentSettings(db, fu.lead.unitId, providers.models)
+    // the follow-up speaks as the agent of the conversation's channel (its name and sales mode)
+    const settings = await loadAgentSettings(
+      db,
+      fu.lead.unitId,
+      providers.models,
+      conversation.channel.agentProfile,
+    )
     const outbound = new OutboundService(db, providers, this.realtime)
     const windowOpen = isSessionWindowOpen(conversation.channel.kind, conversation.lastInboundAt)
 

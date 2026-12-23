@@ -22,6 +22,29 @@ export interface GuardrailInput {
   timezone: string
   /** In SDR mode any price, installment or discount mention is blocked, catalog or not. */
   salesMode?: 'sdr' | 'closer'
+  /** Text the admin wrote (unit data, instructions, playbook): links found there may be repeated */
+  trustedText?: string
+}
+
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()"']+/gi
+// "16h de aula", "3h por semana", "90h no total": a course load, not a clock time
+const DURATION_RE =
+  /\b\d{1,3}\s?h(?:oras?)?\s+(?:de\s+(?:aula|curso|carga|dura[cç][aã]o|conte[uú]do|pr[aá]tica|treinamento|imers[aã]o|mentoria)|por\s+(?:aula|semana|encontro|m[oó]dulo|dia)|no\s+total|ao\s+todo|semanais|totais)/gi
+// "restam 2 vagas", "só temos mais 3 vagas": a count of seats left (not "quero 2 vagas")
+const SEATS_RE =
+  /(?<!\p{L})(?:rest[ae]m?|sobr(?:aram|am|ou|a)|s[oó]|apenas|somente|[uú]ltimas?|temos|tem|h[aá])\s+(?:s[oó]\s+|apenas\s+|somente\s+|mais\s+)?(\d{1,3})\s+vagas?(?!\p{L})/giu
+
+const linkKey = (url: string) =>
+  url
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/[.,;:!?)\]]+$/, '')
+    .replace(/\/+$/, '')
+
+/** Links as comparable keys (scheme, "www." and trailing punctuation ignored). */
+export function extractLinks(text: string): string[] {
+  return (text.match(URL_RE) ?? []).map(linkKey).filter(Boolean)
 }
 
 const SDR_COMMERCIAL_TERMS =
@@ -141,12 +164,45 @@ export function runGuardrails(input: GuardrailInput): ValidationResult {
   for (const t of extractTimeMentions(knowledgeText)) allowedTimes.add(t)
   for (const t of extractTimeMentions(input.memory.recent.map((m) => m.text).join('\n')))
     allowedTimes.add(t) // customer-mentioned times may be echoed
-  for (const t of extractTimeMentions(reply)) {
+  for (const t of extractTimeMentions(reply.replace(DURATION_RE, ' '))) {
     if (!allowedTimes.has(t))
       issues.push({
         code: 'unsupported_time',
         severity: 'block',
         message: `Horário ${t} não consta em turmas, agenda ou documentos`,
+      })
+  }
+
+  // 3b. Links: the agent repeats links it was given, it never writes one. A made-up address in a
+  // sales conversation (a payment page above all) is how a customer gets hurt.
+  const replyLinks = extractLinks(reply)
+  if (replyLinks.length) {
+    const allowedLinks = new Set([
+      ...extractLinks(knowledgeText),
+      ...extractLinks(input.trustedText ?? ''),
+      ...extractLinks(input.memory.recent.map((m) => m.text).join('\n')),
+    ])
+    const unknown = replyLinks.find((l) => !allowedLinks.has(l))
+    if (unknown)
+      issues.push({
+        code: 'unsupported_link',
+        severity: 'block',
+        message: `Link "${unknown}" não veio da base, da unidade nem da conversa (o link de pagamento é anexado pelo sistema)`,
+      })
+  }
+
+  // 3c. Seats left: only the number the catalog shows for a class (or a document states)
+  const seatCounts = new Set<number>()
+  for (const p of input.catalog ?? []) for (const c of p.classes) seatCounts.add(c.seatsLeft)
+  for (const m of `${knowledgeText}\n${input.trustedText ?? ''}`.matchAll(/(\d{1,3})\s+vagas?\b/gi))
+    seatCounts.add(Number(m[1]))
+  for (const m of reply.matchAll(SEATS_RE)) {
+    const n = Number(m[1])
+    if (!seatCounts.has(n))
+      issues.push({
+        code: 'unsupported_seats',
+        severity: 'block',
+        message: `"${m[0]}" não corresponde às vagas de nenhuma turma do catálogo`,
       })
   }
 

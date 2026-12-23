@@ -93,7 +93,7 @@ model Unit {
   products       Product[]
   classSchedules ClassSchedule[]
   knowledgeDocs  KnowledgeDocument[]
-  agentSettings  AgentSettings?
+  agentSettings  AgentSettings[]
   salesBrains    SalesBrainVersion[]
   scoringConfigs ScoringConfig[]
   calendars      Calendar[]
@@ -229,6 +229,8 @@ model Channel {
   externalId String   @map("external_id") // phone_number_id for Meta
   name       String
   status     String   @default("active")
+  /// Which of the unit's agents answers on this channel (AgentSettings.profile). "default" = main agent.
+  agentProfile String  @default("default") @map("agent_profile")
   config     Json     @default("{}")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz
@@ -856,6 +858,8 @@ model Offer {
   installmentValue Decimal?  @map("installment_value") @db.Decimal(12, 2)
   conditions       String?
   paymentMethods   String[]  @map("payment_methods")
+  /// Checkout link created in the school's payment system; the closer agent sends it to enroll
+  paymentUrl       String?   @map("payment_url")
   maxDiscountPct   Decimal   @default(0) @map("max_discount_pct") @db.Decimal(5, 2)
   discountRequiresApproval Boolean @default(true) @map("discount_requires_approval")
   validFrom        DateTime? @map("valid_from") @db.Timestamptz
@@ -958,6 +962,8 @@ model KnowledgeChunk {
 model SalesBrainVersion {
   id          String    @id @default(uuid()) @db.Uuid
   unitId      String    @map("unit_id") @db.Uuid
+  /// The agent this playbook belongs to (AgentSettings.profile)
+  profile     String    @default("default")
   version     Int
   status      String    @default("draft") // draft | staging | production | archived
   content     Json // SalesBrain schema (see @vox/shared)
@@ -968,8 +974,8 @@ model SalesBrainVersion {
 
   unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
 
-  @@unique([unitId, version])
-  @@index([unitId, status])
+  @@unique([unitId, profile, version])
+  @@index([unitId, profile, status])
   @@map("sales_brain_versions")
 }
 
@@ -977,7 +983,10 @@ model SalesBrainVersion {
 
 model AgentSettings {
   id                   String   @id @default(uuid()) @db.Uuid
-  unitId               String   @unique @map("unit_id") @db.Uuid
+  unitId               String   @map("unit_id") @db.Uuid
+  /// "default" is the unit's main agent; any other key is an extra agent with its own channel
+  /// (Channel.agentProfile) and playbook (SalesBrainVersion.profile).
+  profile              String   @default("default")
   enabled              Boolean  @default(true)
   agentName            String   @default("Consultor VOX2you") @map("agent_name")
   persona              String?
@@ -997,6 +1006,7 @@ model AgentSettings {
 
   unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
 
+  @@unique([unitId, profile])
   @@map("agent_settings")
 }
 

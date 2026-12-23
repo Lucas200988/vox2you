@@ -17,6 +17,12 @@ import {
   Toggle,
   useToast,
 } from '@/components/ui/primitives'
+import {
+  AgentPicker,
+  MAIN_AGENT,
+  agentsKey,
+  profileQuery,
+} from '@/components/settings/agent-picker'
 import { IntegrationsTab } from '@/components/settings/integrations-tab'
 import { PipelineTab } from '@/components/settings/pipeline-tab'
 import { UnitTab } from '@/components/settings/unit-tab'
@@ -64,6 +70,7 @@ interface AgentSettings {
   salesMode: 'sdr' | 'closer'
   visitLabel: string
   visitInstructions: string | null
+  paymentInstructions: string | null
   persona: string | null
   tone: string | null
   models: Record<string, string>
@@ -80,9 +87,21 @@ interface AgentSettings {
   businessHours: Array<{ weekday: number; start: string; end: string }>
 }
 
+/** One form per agent: the picker on top chooses which one (and creates new ones). */
 function AgentTab() {
   const { unitId } = useSession()
-  const key = unitId ? `agent-settings?unitId=${unitId}` : null
+  const [profile, setProfile] = useState(MAIN_AGENT)
+  return (
+    <div className="space-y-4">
+      <AgentPicker unitId={unitId} value={profile} onChange={setProfile} allowCreate />
+      <AgentForm key={profile} profile={profile} />
+    </div>
+  )
+}
+
+function AgentForm({ profile }: { profile: string }) {
+  const { unitId } = useSession()
+  const key = unitId ? `agent-settings?unitId=${unitId}${profileQuery(profile)}` : null
   const { data } = useApi<{ resolved: AgentSettings; defaults: Record<string, string> }>(key)
   const [s, setS] = useState<AgentSettings | null>(null)
   const toast = useToast()
@@ -125,7 +144,7 @@ function AgentTab() {
             hint={
               s.salesMode === 'sdr'
                 ? 'SDR: qualifica e agenda a visita presencial. Nunca cita preço, parcela, desconto ou produto pelo WhatsApp; valores só na visita.'
-                : 'Closer: pode apresentar ofertas do catálogo e conduzir até a matrícula.'
+                : 'Vendedor completo: qualifica, apresenta o curso e o investimento do catálogo, contorna objeções e envia o link de pagamento da oferta. Valores, turmas e links vêm só de Produtos.'
             }
           >
             <Select
@@ -133,7 +152,7 @@ function AgentTab() {
               onChange={(e) => setS({ ...s, salesMode: e.target.value as 'sdr' | 'closer' })}
             >
               <option value="sdr">SDR (agendar visita presencial)</option>
-              <option value="closer">Closer (apresentar ofertas)</option>
+              <option value="closer">Vendedor completo (até a matrícula)</option>
             </Select>
           </Field>
           <Field
@@ -172,6 +191,21 @@ function AgentTab() {
               />
             </Field>
           </div>
+          {s.salesMode === 'closer' && (
+            <div className="md:col-span-2">
+              <Field
+                label="Instruções de pagamento"
+                hint="Vão junto com todo link de pagamento, depois do curso e do valor. Ex.: Pagou? Me manda o comprovante por aqui que a secretaria confirma a sua vaga no mesmo dia. Em branco, o agente usa um texto padrão pedindo o comprovante."
+              >
+                <Textarea
+                  rows={2}
+                  maxLength={500}
+                  value={s.paymentInstructions ?? ''}
+                  onChange={(e) => setS({ ...s, paymentInstructions: e.target.value })}
+                />
+              </Field>
+            </div>
+          )}
           <Field label="Confiança mínima para responder" hint="Abaixo disso, transfere para humano">
             <Input
               type="number"
@@ -353,12 +387,13 @@ function AgentTab() {
       <Button
         onClick={async () => {
           try {
-            await api.put(`agent-settings?unitId=${unitId}`, {
+            await api.put(`agent-settings?unitId=${unitId}${profileQuery(profile)}`, {
               enabled: s.enabled,
               agentName: s.agentName,
               salesMode: s.salesMode,
               visitLabel: s.visitLabel,
               visitInstructions: s.visitInstructions?.trim() || null,
+              paymentInstructions: s.paymentInstructions?.trim() || null,
               persona: s.persona,
               tone: s.tone,
               models: s.models,
@@ -379,6 +414,7 @@ function AgentTab() {
               await mutate(calKey)
             }
             await mutate(key)
+            await mutate(agentsKey(unitId))
             toast.show('Configurações salvas')
           } catch (e) {
             toast.show((e as Error).message, 'err')

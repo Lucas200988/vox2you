@@ -34,6 +34,17 @@ import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
 import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
+import {
+  PAYMENT_LINK_BY_TEAM,
+  PAYMENT_LINK_QUESTION,
+  claimsPaymentLink,
+  closerModeRules,
+  closerObjectionHint,
+  paymentLinkText,
+  productsNamedIn,
+  resolveEnrollment,
+  type PaymentLinkAction,
+} from './enrollment.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import { evaluateHandoff, isObjection, stillOvercoming } from '../handoff/rules.js'
 import { KnowledgeSearchService } from '../knowledge/search-service.js'
@@ -42,7 +53,7 @@ import { SalesBrainService } from '../sales-brain/service.js'
 import { AppointmentService } from '../scheduling/appointment-service.js'
 import { pickOwner } from '../crm/assignment.js'
 import { computeLeadScore, DEFAULT_SCORING_WEIGHTS } from '../scoring/lead-scoring.js'
-import { loadAgentSettings } from '../settings/agent-settings.js'
+import { conversationAgentProfile, loadAgentSettings } from '../settings/agent-settings.js'
 import { agentContext } from '../tenant/context.js'
 import { isSessionWindowOpen, sessionWindowDeadline } from '../window/policy.js'
 import { createTask } from '../crm/task-service.js'
@@ -301,13 +312,17 @@ export class AgentOrchestrator {
       orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
       select: { slotDurationMin: true },
     })
-    const settings = await loadAgentSettings(db, input.unitId, providers.models)
+    // the channel decides which of the unit's agents answers (its own settings and playbook)
+    const profile = await conversationAgentProfile(db, input.conversationId)
+    const settings = await loadAgentSettings(db, input.unitId, providers.models, profile)
     if (input.overrides?.persona) settings.persona = input.overrides.persona
     if (input.overrides?.model)
       settings.models = { ...settings.models, generate: input.overrides.model }
     const { brain, version } = await new SalesBrainService(db).resolve(
       input.unitId,
       input.env ?? 'production',
+      profile,
+      settings.salesMode,
     )
     const memory = await loadMemory(db, input.conversationId)
     const runId = newId()
@@ -715,19 +730,13 @@ export class AgentOrchestrator {
     const catalog = await tools.getCatalog()
     ctx.toolCalls.push(catalog)
     ctx.catalog = catalog.output ?? []
-    // SDR mode proposes the visit at every opportunity, so slots are always on hand (cheap: internal calendar / cached).
+    // Both modes can invite to the visit at any point (the closer when the lead wants to see the
+    // school before deciding), so slots are always on hand (cheap: internal calendar / cached).
+    void c
     const sdr = ctx.settings.salesMode === 'sdr'
-    if (
-      sdr ||
-      c.needsCalendar ||
-      c.intent === 'booking_request' ||
-      ctx.memory.lead?.stageKey === 'scheduling' ||
-      !!ctx.memory.upcomingAppointment
-    ) {
-      const slots = await tools.getAvailableSlots({ days: sdr ? 5 : 7 })
-      ctx.toolCalls.push({ ...slots, output: slots.output?.map((s) => s.start.toISOString()) })
-      ctx.slots = slots.output ?? []
-    }
+    const slots = await tools.getAvailableSlots({ days: sdr ? 5 : 7 })
+    ctx.toolCalls.push({ ...slots, output: slots.output?.map((s) => s.start.toISOString()) })
+    ctx.slots = slots.output ?? []
   }
 
   /**
@@ -755,9 +764,10 @@ export class AgentOrchestrator {
     const c = ctx.classification!
     const sdr = ctx.settings.salesMode === 'sdr'
     const modeHints = [
-      sdr
-        ? sdrModeRules(ctx.settings.visitLabel)
-        : 'MODO CLOSER: você pode apresentar ofertas do <catalog> e conduzir até agendamento ou matrícula.',
+      sdr ? sdrModeRules(ctx.settings.visitLabel) : closerModeRules(ctx.settings.visitLabel),
+      !sdr && ctx.settings.paymentInstructions
+        ? `Depois do pagamento (o sistema já envia este texto junto com o link; use para responder dúvidas): ${ctx.settings.paymentInstructions}`
+        : '',
       renderUnitInfo(ctx.unit, {
         businessHours: ctx.settings.businessHours,
         visitInstructions: ctx.settings.visitInstructions,
@@ -823,7 +833,12 @@ export class AgentOrchestrator {
           `ATENÇÃO: a resposta anterior foi rejeitada pela validação: ${feedback.map((i) => i.message).join('; ')}. Reescreva corrigindo esses pontos e sem citar valores/horários que não estejam no catálogo.`,
         ]
       : []
-    if (ctx.objection) hints.push(objectionHint(ctx.objection.attempt, ctx.objection.limit))
+    if (ctx.objection)
+      hints.push(
+        ctx.settings.salesMode === 'closer'
+          ? closerObjectionHint(ctx.objection.attempt, ctx.objection.limit)
+          : objectionHint(ctx.objection.attempt, ctx.objection.limit),
+      )
     const inbound = await this.inboundMessage(ctx)
     if (ctx.settings.reactions && inbound?.providerMessageId) hints.push(REACTION_HINT)
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
@@ -875,8 +890,10 @@ export class AgentOrchestrator {
   }
 
   private async validate(ctx: AgentContext) {
+    const trustedText = this.trustedText(ctx)
     const g = runGuardrails({
       reply: ctx.finalReply ?? '',
+      trustedText,
       salesMode: ctx.settings.salesMode,
       catalog: ctx.catalog,
       knowledge: ctx.knowledge,
@@ -912,6 +929,7 @@ export class AgentOrchestrator {
     await this.generate(ctx, blocking)
     const second = runGuardrails({
       reply: ctx.finalReply ?? '',
+      trustedText,
       salesMode: ctx.settings.salesMode,
       catalog: ctx.catalog,
       knowledge: ctx.knowledge,
@@ -936,7 +954,9 @@ export class AgentOrchestrator {
       .map((i) => i.code)
       .join(',')
     ctx.confidence = 0
-    ctx.actions = ctx.actions.filter((a) => a.type !== 'book_appointment')
+    ctx.actions = ctx.actions.filter(
+      (a) => a.type !== 'book_appointment' && a.type !== 'send_payment_link',
+    )
     if (
       ctx.settings.handoffRules.onRepeatedFailures > 0 &&
       ctx.memory.consecutiveBlockedRuns + 1 >= ctx.settings.handoffRules.onRepeatedFailures
@@ -1017,7 +1037,16 @@ export class AgentOrchestrator {
       )
     const kept: AgentAction[] = []
     let bookingTried = false
+    let paymentLinkTried = false
+    const closer = ctx.settings.salesMode === 'closer'
     for (const action of ctx.actions) {
+      if (action.type === 'send_payment_link') {
+        // enrolling by chat belongs to the closer; an SDR's lead decides at the visit
+        if (!closer || paymentLinkTried) continue
+        paymentLinkTried = true
+        if (await this.sendPaymentLink(ctx, action)) kept.push(action)
+        continue
+      }
       if (action.type === 'book_appointment') {
         const slot = ctx.slots?.find(
           (s) =>
@@ -1146,8 +1175,11 @@ export class AgentOrchestrator {
         continue
       }
       if (action.type === 'handoff') {
-        // the model may not give up on an objection early: the system hands off after the last attempt
-        if (this.overcoming(ctx)) continue
+        // the model may not give up on an objection early: the system hands off after the last attempt.
+        // A closer asked for a condition outside the catalog is the exception: a person decides discounts.
+        const specialCondition =
+          closer && Boolean(ctx.classification?.signals.includes('discount_request'))
+        if (this.overcoming(ctx) && !specialCondition) continue
         ctx.decision = 'handoff'
         ctx.handoffReason = action.reason
         ctx.decisionReason = 'agent_requested_handoff'
@@ -1191,7 +1223,182 @@ export class AgentOrchestrator {
           })
       }
     }
+    // The reply says a payment link is on its way, yet none was attached: attach the one of the
+    // course the conversation is about, otherwise ask instead of claiming
+    if (closer && !paymentLinkTried && ctx.decision === 'reply' && ctx.finalReply && claimsPaymentLink(ctx.finalReply)) {
+      const named = productsNamedIn(ctx.finalReply, ctx.catalog)
+      const rec = kept.find(
+        (a): a is Extract<AgentAction, { type: 'recommend_product' }> =>
+          a.type === 'recommend_product',
+      )
+      const leadProductId =
+        ctx.memory.lead?.interestProductId ?? ctx.memory.lead?.recommendedProductId ?? null
+      const slug =
+        rec?.productSlug ??
+        (named.length === 1 ? named[0]!.slug : null) ??
+        ctx.catalog?.find((p) => p.id === leadProductId)?.slug ??
+        null
+      const recovered: PaymentLinkAction | null = slug
+        ? { type: 'send_payment_link', productSlug: slug }
+        : null
+      if (recovered) {
+        this.note(ctx, 'payment_link_recovered', `A resposta prometeu o link sem a ação; o sistema anexou o do curso ${slug}`)
+        if (await this.sendPaymentLink(ctx, recovered)) kept.push(recovered)
+      } else {
+        this.note(ctx, 'unbacked_payment_link_claim', 'A resposta dizia que o link estava sendo enviado sem curso definido; trocada por uma pergunta')
+        ctx.finalReply = PAYMENT_LINK_QUESTION
+      }
+    }
     ctx.actions = kept
+  }
+
+  private note(ctx: AgentContext, code: string, message: string) {
+    ctx.validation = {
+      ok: ctx.validation?.ok ?? true,
+      issues: [...(ctx.validation?.issues ?? []), { code, severity: 'warn', message }],
+    }
+  }
+
+  /** Unit data and instructions the admin wrote: links found there may be repeated by the agent. */
+  private trustedText(ctx: AgentContext): string {
+    return [
+      ctx.unit.address ?? '',
+      ctx.settings.visitInstructions ?? '',
+      ctx.settings.paymentInstructions ?? '',
+      ctx.settings.persona ?? '',
+      SalesBrainService.render(ctx.salesBrain),
+    ].join('\n')
+  }
+
+  /**
+   * The lead decided to enroll: attaches the offer's checkout link, amount and next steps to the
+   * reply and opens the deal. The amount and the link come from the catalog offer, never from the
+   * model. When the system has no link to send, a person takes over instead of the reply promising one.
+   * False when no link went out.
+   */
+  private async sendPaymentLink(ctx: AgentContext, action: PaymentLinkAction): Promise<boolean> {
+    const { db } = this.deps
+    const res = resolveEnrollment(ctx.catalog, action)
+    const started = Date.now()
+    if (!res.ok) {
+      ctx.toolCalls.push({
+        name: 'send_payment_link',
+        input: action,
+        output: null,
+        ms: Date.now() - started,
+        error: res.code,
+      })
+      if (res.code === 'ambiguous_offer' || res.code === 'product_not_found') {
+        this.note(ctx, `payment_link_${res.code}`, `Link de pagamento não enviado (${res.code}); a resposta virou uma pergunta`)
+        ctx.finalReply = PAYMENT_LINK_QUESTION
+        return false
+      }
+      // ready to enroll and nothing to send: a person sends the link, now
+      const course = res.product?.name ?? action.productSlug
+      this.note(ctx, `payment_link_${res.code}`, `Sem link de pagamento cadastrado para ${course}; conversa transferida para a equipe`)
+      ctx.finalReply = PAYMENT_LINK_BY_TEAM
+      ctx.decision = 'handoff'
+      ctx.decisionReason = 'payment_link_missing'
+      ctx.handoffReason = `Lead decidiu se matricular em ${course}: enviar o link de pagamento (a oferta não tem link cadastrado)`
+      ctx.stageSuggestion = 'negotiation'
+      return false
+    }
+    const { product, offer, klass, url, amount } = res
+    ctx.finalReply = `${ctx.finalReply ?? ''}\n\n${paymentLinkText({
+      productName: product.name,
+      offerDisplay: offer.display,
+      url,
+      className: klass?.name ?? null,
+      instructions: ctx.settings.paymentInstructions,
+    })}`.trim()
+    ctx.stageSuggestion = 'negotiation'
+    const leadId = ctx.memory.lead?.id
+    if (ctx.input.dryRun || !leadId) {
+      ctx.toolCalls.push({
+        name: 'send_payment_link',
+        input: action,
+        output: { productId: product.id, offerId: offer.id, amount, recorded: false },
+        ms: Date.now() - started,
+      })
+      return true
+    }
+    const m = ctx.memory
+    const { dealId, paymentId } = await db.$transaction(async (tx) => {
+      const deal =
+        (await tx.deal.findFirst({
+          where: { leadId, productId: product.id, status: 'open' },
+          orderBy: { createdAt: 'desc' },
+        })) ??
+        (await tx.deal.create({
+          data: {
+            tenantId: ctx.input.tenantId,
+            unitId: ctx.input.unitId,
+            leadId,
+            productId: product.id,
+            offerId: offer.id,
+            classScheduleId: klass?.id ?? null,
+            status: 'open',
+            amount,
+            installments: offer.installmentsMax,
+            conditions: offer.display,
+            paymentStatus: 'pending',
+          },
+        }))
+      const pending = await tx.payment.findFirst({
+        where: { dealId: deal.id, status: 'pending', paymentUrl: url },
+      })
+      if (pending) return { dealId: deal.id, paymentId: pending.id }
+      const payment = await tx.payment.create({
+        data: {
+          tenantId: ctx.input.tenantId,
+          dealId: deal.id,
+          contactId: m.contact.id,
+          provider: 'link',
+          amount,
+          status: 'pending',
+          paymentUrl: url,
+          raw: { offerId: offer.id, offerName: offer.name, agentRunId: ctx.runId },
+        },
+      })
+      await emitEvent(tx, {
+        type: 'payment.created',
+        tenantId: ctx.input.tenantId,
+        unitId: ctx.input.unitId,
+        aggregateType: 'payment',
+        aggregateId: payment.id,
+        payload: {
+          paymentId: payment.id,
+          dealId: deal.id,
+          leadId,
+          contactId: m.contact.id,
+          productId: product.id,
+          offerId: offer.id,
+          amount,
+        },
+        actor: 'agent',
+      })
+      // the agent cannot see the payment: someone confirms it and welcomes the student
+      await createTask(tx, {
+        data: {
+          tenantId: ctx.input.tenantId,
+          leadId,
+          title: `Confirmar pagamento da matrícula: ${product.name} (${offer.display})`,
+          kind: 'todo',
+          priority: 'high',
+          createdBy: 'agent',
+          assigneeId: m.lead!.ownerId ?? (await pickOwner(tx, ctx.input.unitId, {})),
+          dueAt: new Date(Date.now() + 24 * 3600_000),
+        },
+      })
+      return { dealId: deal.id, paymentId: payment.id }
+    })
+    ctx.toolCalls.push({
+      name: 'send_payment_link',
+      input: action,
+      output: { productId: product.id, offerId: offer.id, amount, dealId, paymentId, recorded: true },
+      ms: Date.now() - started,
+    })
+    return true
   }
 
   /**
@@ -1578,7 +1785,10 @@ export class AgentOrchestrator {
             c?.intent === 'booking_request' ||
             pastIntents.has('booking_request') ||
             ctx.actions.some((a) => a.type === 'book_appointment'),
-          requestedEnrollment: c?.intent === 'buying_signal' || pastIntents.has('buying_signal'),
+          requestedEnrollment:
+            c?.intent === 'buying_signal' ||
+            pastIntents.has('buying_signal') ||
+            ctx.actions.some((a) => a.type === 'send_payment_link'),
           isB2B:
             c?.profileType === 'b2b' ||
             facts.some((f) => f.key === 'profile_type' && f.value === 'b2b'),
@@ -1599,9 +1809,12 @@ export class AgentOrchestrator {
         (a): a is Extract<AgentAction, { type: 'set_stage' }> => a.type === 'set_stage',
       )
       // A confirmed booking always lands the lead in "scheduling", whatever the model suggested.
+      // ...and a payment link sent lands it in "negotiation" (waiting for the payment)
       let target = ctx.actions.some((a) => a.type === 'book_appointment')
         ? 'scheduling'
-        : (setStage?.stage ?? ctx.stageSuggestion)
+        : ctx.actions.some((a) => a.type === 'send_payment_link')
+          ? 'negotiation'
+          : (setStage?.stage ?? ctx.stageSuggestion)
       if (
         score.score >= 50 &&
         ['new', 'conversing', 'discovery'].includes(target ?? stageKey) &&
@@ -1861,10 +2074,10 @@ export class AgentOrchestrator {
 /** What changes from one attempt to the next, so the agent never repeats the same argument. */
 export function objectionHint(attempt: number, limit: number): string {
   const n = Math.min(attempt, limit)
-  const head = `OBJEÇÃO: esta é a sua tentativa ${n} de ${limit} de contornar. Você mesma resolve, com alegria e sem pressão; NÃO ofereça consultor humano e NÃO use a ação handoff (o sistema transfere sozinho se a pessoa continuar resistindo depois da última tentativa).`
+  const head = `OBJEÇÃO: esta é a sua tentativa ${n} de ${limit} de contornar. Quem resolve é você, com alegria e sem pressão; NÃO ofereça consultor humano e NÃO use a ação handoff (o sistema transfere sozinho se a pessoa continuar resistindo depois da última tentativa).`
   const step =
     n >= limit
-      ? 'Última tentativa: seja sincera e leve. Reconheça o que a pessoa disse, diga que o "não" dela é tão bem-vindo quanto o "sim", pergunte o que falta para ela se sentir à vontade em vir e faça um último convite simples, com 2 horários novos. Use um argumento que ainda não usou.'
+      ? 'Última tentativa: com sinceridade e leveza, reconheça o que a pessoa disse, diga que o "não" dela é tão bem-vindo quanto o "sim", pergunte o que falta para ela se sentir à vontade em vir e faça um último convite simples, com 2 horários novos. Use um argumento que ainda não usou.'
       : n === 1
         ? 'Primeira tentativa: acolha em 1 frase, descubra o motivo real se ele não estiver claro (ex.: "o que seria exatamente essa falta de tempo?") e responda com o argumento do <sales_brain> para essa objeção, terminando com 2 horários.'
         : 'Mude o ângulo, não repita o argumento anterior: ligue a visita ao que a própria pessoa contou ("você mesmo comentou que…"), mostre que o risco é zero (sem custo, sem compromisso de matrícula, rápido, no horário que ela escolher) e ofereça 2 horários diferentes dos já recusados.'
