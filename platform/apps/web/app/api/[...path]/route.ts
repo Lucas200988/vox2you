@@ -15,6 +15,9 @@ async function forward(request: NextRequest, ctx: { params: Promise<{ path: stri
   headers.set('authorization', `Bearer ${token}`)
   const contentType = request.headers.get('content-type')
   if (contentType) headers.set('content-type', contentType)
+  // audio and video players ask for a file in pieces
+  const range = request.headers.get('range')
+  if (range) headers.set('range', range)
   const method = request.method
   const hasBody = method !== 'GET' && method !== 'HEAD'
   const body = hasBody ? await request.arrayBuffer() : undefined
@@ -26,10 +29,27 @@ async function forward(request: NextRequest, ctx: { params: Promise<{ path: stri
     redirect: 'manual',
   })
   const resHeaders = new Headers()
-  const ct = upstream.headers.get('content-type')
-  if (ct) resHeaders.set('content-type', ct)
+  for (const name of PASSED_ON) {
+    const value = upstream.headers.get(name)
+    if (value) resHeaders.set(name, value)
+  }
+  // a file (photo, audio, document): the player needs its size to seek
+  const length = upstream.headers.get('content-length')
+  if (length && upstream.headers.has('accept-ranges') && !upstream.headers.has('content-encoding'))
+    resHeaders.set('content-length', length)
   return new NextResponse(upstream.body, { status: upstream.status, headers: resHeaders })
 }
+
+/** Response headers of the API the browser needs: the type, and how a file may be opened and cached */
+const PASSED_ON = [
+  'content-type',
+  'content-disposition',
+  'content-security-policy',
+  'x-content-type-options',
+  'cache-control',
+  'accept-ranges',
+  'content-range',
+]
 
 export const GET = forward
 export const POST = forward

@@ -1,12 +1,13 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { ConversationModeSchema, ConversationNonCommercialSchema, CopilotRequestSchema, EvaluationScoresSchema, SendMessageSchema } from '@vox/shared'
-import { ConversationService, ConversationEvaluator, CopilotService, OutboundService, sessionWindowRemainingMinutes } from '@vox/core'
+import { AttachmentService, ConversationService, ConversationEvaluator, CopilotService, OutboundService, PolicyError, byteRange, contentDisposition, fileExtension, servedAs, sessionWindowRemainingMinutes } from '@vox/core'
 
 const IdParams = z.object({ id: z.string().uuid() })
 
 export const conversationRoutes: FastifyPluginAsync = async (app) => {
   const conversations = new ConversationService(app.ctx.db)
+  const attachments = new AttachmentService(app.ctx.db, app.ctx.providers)
 
   app.get('/', { schema: { tags: ['inbox'], querystring: z.object({ unitId: z.string().uuid().optional(), mode: z.enum(['ai', 'human', 'paused']).optional(), status: z.enum(['open', 'closed']).optional(), assigneeId: z.string().uuid().optional(), q: z.string().optional(), category: z.enum(['commercial', 'non_commercial']).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().uuid().optional() }) }, preHandler: app.requireAuth('inbox:read') }, async (req) => {
     const items = await conversations.list(req.auth!, req.query as Parameters<ConversationService['list']>[1])
@@ -28,6 +29,45 @@ export const conversationRoutes: FastifyPluginAsync = async (app) => {
     const outbound = new OutboundService(app.ctx.db, app.ctx.providers, app.ctx.realtime)
     const message = await outbound.send(req.auth!, (req.params as z.infer<typeof IdParams>).id, req.body as z.infer<typeof SendMessageSchema>, 'user')
     return { message }
+  })
+
+  // A file, or a voice note recorded in the CRM (voice=true). The text fields come before the file.
+  app.post('/:id/attachments', { schema: { tags: ['inbox'], params: IdParams, consumes: ['multipart/form-data'] }, preHandler: app.requireAuth('inbox:write') }, async (req) => {
+    const file = await req.file()
+    if (!file) return app.httpErrors.badRequest('file is required')
+    const buffer = await file.toBuffer().catch((err: { code?: string }) => {
+      if (err.code === 'FST_REQ_FILE_TOO_LARGE') throw new PolicyError('Arquivo acima de 16 MB: o WhatsApp não aceita', 'file_too_large')
+      throw err
+    })
+    const field = (name: string) => {
+      const part = file.fields[name]
+      const value = (Array.isArray(part) ? part[0] : part) as { value?: unknown } | undefined
+      return typeof value?.value === 'string' ? value.value : undefined
+    }
+    const durationSec = Number(field('durationSec'))
+    const outbound = new OutboundService(app.ctx.db, app.ctx.providers, app.ctx.realtime)
+    const message = await outbound.sendMedia(req.auth!, (req.params as z.infer<typeof IdParams>).id, { buffer, mimeType: file.mimetype, fileName: file.filename, caption: field('caption'), voice: field('voice') === 'true', durationSec: Number.isFinite(durationSec) ? durationSec : undefined }, 'user')
+    return { message }
+  })
+
+  // The file of a message, for the CRM to show, play or download. Never served as a page of ours:
+  // only photos, audios and videos open in place, everything else is a plain download.
+  app.get('/attachments/:attachmentId', { schema: { tags: ['inbox'], params: z.object({ attachmentId: z.string().uuid() }), querystring: z.object({ download: z.string().optional() }) }, preHandler: app.requireAuth('inbox:read') }, async (req, reply) => {
+    const file = await attachments.read(req.auth!, (req.params as { attachmentId: string }).attachmentId)
+    const served = servedAs(file.mimeType)
+    const inline = served.inline && !(req.query as { download?: string }).download
+    const name = file.fileName ?? `${file.kind}.${fileExtension(null, file.mimeType)}`
+    const size = file.buffer.length
+    reply
+      .header('content-type', served.contentType)
+      .header('content-disposition', contentDisposition(inline, name))
+      .header('content-security-policy', 'sandbox')
+      .header('cache-control', 'private, max-age=86400')
+      .header('accept-ranges', 'bytes')
+    const range = byteRange(req.headers.range, size)
+    if (range === 'unsatisfiable') return reply.code(416).header('content-range', `bytes */${size}`).send()
+    if (range) return reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${size}`).send(file.buffer.subarray(range.start, range.end + 1))
+    return reply.send(file.buffer)
   })
 
   app.post('/:id/read', { schema: { tags: ['inbox'], params: IdParams }, preHandler: app.requireAuth('inbox:read') }, async (req) => {

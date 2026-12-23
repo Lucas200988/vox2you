@@ -107,6 +107,9 @@ export interface OutboundMedia {
   kind: 'image' | 'document' | 'audio' | 'video'
   url?: string
   providerMediaId?: string
+  /** The file itself, for a provider that takes the bytes (the QR-code gateway) */
+  data?: Buffer
+  mimeType?: string
   caption?: string
   fileName?: string
 }

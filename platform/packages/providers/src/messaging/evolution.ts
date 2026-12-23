@@ -262,15 +262,18 @@ export class EvolutionProvider implements MessagingProvider {
     })
   }
 
+  /** The gateway takes the file itself as plain base64 (no "data:" prefix) or a public URL. */
   async sendMedia(msg: OutboundMedia): Promise<SendResult> {
-    if (!msg.url)
-      throw new ProviderError('evolution', 'envio de mídia pelo QR Code exige uma URL do arquivo', {
+    const media = msg.data ? msg.data.toString('base64') : msg.url
+    if (!media)
+      throw new ProviderError('evolution', 'envio de mídia pelo QR Code exige o arquivo ou uma URL', {
         retryable: false,
       })
     return this.send('/message/sendMedia', {
       number: toNumber(msg.to),
       mediatype: msg.kind,
-      media: msg.url,
+      media,
+      ...(msg.mimeType ? { mimetype: msg.mimeType } : {}),
       ...(msg.caption ? { caption: msg.caption } : {}),
       ...(msg.fileName ? { fileName: msg.fileName } : {}),
     })
