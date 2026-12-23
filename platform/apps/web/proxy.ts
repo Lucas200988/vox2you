@@ -23,6 +23,8 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    // api/ is left out: there the BFF route answers 401 itself, and a request that goes through the
+    // proxy has its body buffered up to proxyClientMaxBodySize (file uploads would be cut short)
+    '/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 }

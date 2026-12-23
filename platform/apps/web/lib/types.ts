@@ -69,7 +69,20 @@ export interface Message {
     latencyMs: number
     model: string | null
   } | null
-  attachments: Array<{ id: string; kind: string; mimeType: string | null; fileName: string | null }>
+  attachments: MessageAttachment[]
+}
+
+export interface MessageAttachment {
+  id: string
+  /** audio | image | video | document | sticker */
+  kind: string
+  mimeType: string | null
+  fileName: string | null
+  sizeBytes: number | null
+  durationSec: number | null
+  /** Set once the file is in our storage; until then it is fetched from WhatsApp on first use */
+  storageKey: string | null
+  providerMediaId: string | null
 }
 
 export interface ConversationDetail extends Omit<ConversationListItem, 'contact' | 'lead'> {

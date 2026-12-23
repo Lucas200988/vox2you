@@ -450,6 +450,126 @@ describe.skipIf(!RUN)('API', () => {
     expect(copilot.json().suggestedReply).toBeTruthy()
   })
 
+  it('sends a file and a recorded voice note from the CRM and serves them back', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const sim = await app.inject({
+      method: 'POST',
+      url: '/api/v1/simulate/inbound',
+      headers: h,
+      payload: {
+        phone: `5565${Math.floor(900000000 + Math.random() * 99999999)}`,
+        name: 'Anexo',
+        text: 'pode me mandar o contrato?',
+      },
+    })
+    expect(sim.statusCode, sim.body).toBe(200)
+    const conversationId = sim.json().conversationId as string
+    const url = `/api/v1/conversations/${conversationId}/attachments`
+
+    const pdf = Buffer.from('%PDF-1.4 contrato de teste')
+    const doc = new FormData()
+    doc.append('caption', 'Segue o contrato')
+    doc.append('file', new Blob([pdf], { type: 'application/pdf' }), 'Contrato Vox.pdf')
+    const sentDoc = await app.inject({ method: 'POST', url, headers: h, payload: doc })
+    expect(sentDoc.statusCode, sentDoc.body).toBe(200)
+    expect(sentDoc.json().message).toMatchObject({
+      type: 'document',
+      status: 'sent',
+      text: 'Segue o contrato',
+      authorType: 'user',
+    })
+    const media = messaging.sent.findLast((m) => m.kind === 'media')!
+    expect(media.payload).toMatchObject({
+      kind: 'document',
+      fileName: 'Contrato Vox.pdf',
+      mimeType: 'application/pdf',
+      caption: 'Segue o contrato',
+    })
+    expect((media.payload as { data: Buffer }).data.equals(pdf)).toBe(true)
+
+    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60, 1)])
+    const voice = new FormData()
+    voice.append('voice', 'true')
+    voice.append('durationSec', '2.5')
+    voice.append('file', new Blob([wav], { type: 'audio/wav' }), 'voz.wav')
+    const sentVoice = await app.inject({ method: 'POST', url, headers: h, payload: voice })
+    expect(sentVoice.statusCode, sentVoice.body).toBe(200)
+    expect(sentVoice.json().message).toMatchObject({ type: 'audio', status: 'sent', text: null })
+    const note = messaging.sent.findLast((m) => m.kind === 'voice')!
+    expect((note.payload as { audio: Buffer }).audio.equals(wav)).toBe(true)
+
+    const messages = await app.inject({
+      method: 'GET',
+      url: `/api/v1/conversations/${conversationId}/messages`,
+      headers: h,
+    })
+    const items = messages.json().items as Array<{
+      type: string
+      direction: string
+      attachments: Array<{ id: string; kind: string; fileName: string | null; sizeBytes: number }>
+    }>
+    const docFile = items.find((m) => m.type === 'document')!.attachments[0]!
+    expect(docFile).toMatchObject({ kind: 'document', fileName: 'Contrato Vox.pdf' })
+    expect(docFile.sizeBytes).toBe(pdf.length)
+    const voiceFile = items.find((m) => m.type === 'audio' && m.direction === 'outbound')!
+      .attachments[0]!
+    expect(voiceFile).toMatchObject({ kind: 'audio', durationSec: 2.5 })
+
+    // a document is always a plain download, never a page of ours
+    const download = await app.inject({
+      method: 'GET',
+      url: `/api/v1/conversations/attachments/${docFile.id}`,
+      headers: h,
+    })
+    expect(download.statusCode, download.body).toBe(200)
+    expect(download.headers['content-type']).toBe('application/octet-stream')
+    expect(String(download.headers['content-disposition'])).toMatch(
+      /^attachment; filename="Contrato Vox\.pdf"/,
+    )
+    expect(download.headers['content-security-policy']).toBe('sandbox')
+    expect(download.rawPayload.equals(pdf)).toBe(true)
+
+    // a player asks for the audio in pieces
+    const piece = await app.inject({
+      method: 'GET',
+      url: `/api/v1/conversations/attachments/${voiceFile.id}`,
+      headers: { ...h, range: 'bytes=0-3' },
+    })
+    expect(piece.statusCode, piece.body).toBe(206)
+    expect(piece.headers['content-type']).toBe('audio/wav')
+    expect(piece.headers['content-range']).toBe(`bytes 0-3/${wav.length}`)
+    expect(piece.rawPayload.toString()).toBe('RIFF')
+
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/v1/conversations/attachments/${docFile.id}`,
+        })
+      ).statusCode,
+    ).toBe(401)
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/v1/conversations/attachments/00000000-0000-4000-8000-000000000000',
+          headers: h,
+        })
+      ).statusCode,
+    ).toBe(404)
+
+    // like a text, a file is free-form: outside the 24h window it is refused
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { lastInboundAt: new Date(Date.now() - 30 * 36e5) },
+    })
+    const late = new FormData()
+    late.append('file', new Blob([pdf], { type: 'application/pdf' }), 'tarde.pdf')
+    const closed = await app.inject({ method: 'POST', url, headers: h, payload: late })
+    expect(closed.statusCode, closed.body).toBe(422)
+    expect(closed.json().error).toBe('session_window_closed')
+  })
+
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {
     const h = { authorization: `Bearer ${token}` }
     const kanban = await app.inject({

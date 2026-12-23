@@ -417,6 +417,21 @@ describe('EvolutionGateway', () => {
       profileName: 'VOX2you',
     })
   })
+  it('sends a file as plain base64 with its name and type, or by URL', async () => {
+    const f = fakeFetch([{ body: { key: { id: 'DOC1' } } }, { body: { key: { id: 'IMG1' } } }])
+    const p = new EvolutionProvider({ baseUrl: 'http://evo', apiKey: 'k', instance: 'vox-1', fetchImpl: f.impl, minSendIntervalMs: 0 })
+    const data = Buffer.from('%PDF-1.7 fake')
+    expect((await p.sendMedia({ to: '+5565999998888', kind: 'document', data, mimeType: 'application/pdf', fileName: 'contrato.pdf', caption: 'Segue o contrato' })).providerMessageId).toBe('DOC1')
+    expect(f.calls[0]!.url).toBe('http://evo/message/sendMedia/vox-1')
+    expect(JSON.parse(String(f.calls[0]!.init.body))).toEqual({ number: '5565999998888', mediatype: 'document', media: data.toString('base64'), mimetype: 'application/pdf', caption: 'Segue o contrato', fileName: 'contrato.pdf' })
+
+    await p.sendMedia({ to: 'lid:123456', kind: 'image', url: 'https://cdn.example/foto.jpg' })
+    expect(JSON.parse(String(f.calls[1]!.init.body))).toEqual({ number: '123456@lid', mediatype: 'image', media: 'https://cdn.example/foto.jpg' })
+
+    await expect(p.sendMedia({ to: '1', kind: 'image' })).rejects.toThrow(/arquivo ou uma URL/)
+    expect(f.calls).toHaveLength(2)
+  })
+
   it('sends a voice note as base64 for the gateway to convert, and reacts by message key', async () => {
     const f = fakeFetch([{ body: { key: { id: 'VOICE1' } } }, { body: { key: { id: 'REACT1' } } }, { body: { key: { id: 'REACT2' } } }])
     const p = new EvolutionProvider({ baseUrl: 'http://evo', apiKey: 'k', instance: 'vox-1', fetchImpl: f.impl, minSendIntervalMs: 0 })

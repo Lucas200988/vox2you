@@ -104,6 +104,8 @@ export class MetaCloudApiProvider implements MessagingProvider {
   }
 
   async sendMedia(msg: OutboundMedia): Promise<SendResult> {
+    // The official API takes a media id or a public link; uploading the file itself is not wired yet
+    if (!msg.providerMediaId && !msg.url) throw new ProviderError('meta_cloud', 'envio de arquivo pelo CRM ainda não está disponível na API oficial da Meta', { retryable: false })
     const ref = msg.providerMediaId ? { id: msg.providerMediaId } : { link: msg.url }
     return this.post({ messaging_product: 'whatsapp', to: msg.to, type: msg.kind, [msg.kind]: { ...ref, ...(msg.caption ? { caption: msg.caption } : {}), ...(msg.fileName && msg.kind === 'document' ? { filename: msg.fileName } : {}) } })
   }

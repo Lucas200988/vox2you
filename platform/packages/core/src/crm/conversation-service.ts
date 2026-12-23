@@ -3,6 +3,7 @@ import { truncate } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import { NotFoundError } from '../errors.js'
 import { FollowUpService } from '../followup/service.js'
+import { mediaPreview } from '../outbound/media.js'
 import { assertUnitAccess, unitScope, type TenantContext } from '../tenant/context.js'
 
 export interface AppendMessageInput {
@@ -20,7 +21,7 @@ export interface AppendMessageInput {
   agentRunId?: string | null
   payload?: unknown
   createdAt?: Date
-  attachments?: Array<{ kind: string; providerMediaId?: string; mimeType?: string; fileName?: string; caption?: string; sha256?: string }>
+  attachments?: Array<{ kind: string; providerMediaId?: string; mimeType?: string; fileName?: string; caption?: string; sha256?: string; storageKey?: string; sizeBytes?: number; durationSec?: number }>
 }
 
 export class ConversationService {
@@ -78,12 +79,12 @@ export class ConversationService {
         payload: (input.payload ?? {}) as Prisma.InputJsonValue,
         createdAt,
         attachments: input.attachments?.length
-          ? { create: input.attachments.map((a) => ({ tenantId: ctx.tenantId, kind: a.kind, providerMediaId: a.providerMediaId ?? null, mimeType: a.mimeType ?? null, fileName: a.fileName ?? null, caption: a.caption ?? null, sha256: a.sha256 ?? null })) }
+          ? { create: input.attachments.map((a) => ({ tenantId: ctx.tenantId, kind: a.kind, providerMediaId: a.providerMediaId ?? null, mimeType: a.mimeType ?? null, fileName: a.fileName ?? null, caption: a.caption ?? null, sha256: a.sha256 ?? null, storageKey: a.storageKey ?? null, sizeBytes: a.sizeBytes ?? null, durationSec: a.durationSec ?? null })) }
           : undefined,
       },
     })
 
-    const preview = truncate(input.text ?? input.transcript ?? `[${input.type}]`, 120)
+    const preview = truncate(input.text ?? input.transcript ?? mediaPreview(input.type, input.attachments?.[0]?.fileName), 120)
     await tx.conversation.update({
       where: { id: conversationId },
       data: {

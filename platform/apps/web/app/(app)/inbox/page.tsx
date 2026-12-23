@@ -48,6 +48,8 @@ function InboxInner() {
       <div className={cn('min-w-0 flex-1 bg-canvas', !selected && 'hidden lg:block')}>
         {selected ? (
           <MessageThread
+            // a draft, a picked file or a recording in progress never follows into another conversation
+            key={selected}
             conversationId={selected}
             onBack={backToList}
             onShowLead={() => setLeadOpen(true)}

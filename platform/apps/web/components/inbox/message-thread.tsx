@@ -7,26 +7,36 @@ import {
   Bot,
   Check,
   CheckCheck,
+  FileText,
   Info,
   Mic,
+  Paperclip,
   Send,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   User,
   AlertTriangle,
   Ban,
   ShieldCheck,
   Undo2,
+  X,
 } from 'lucide-react'
 import { NON_COMMERCIAL_REASONS, nonCommercialLabel } from './non-commercial'
 import { api, useApi } from '@/lib/api'
 import { cn, fmtDate } from '@/lib/utils'
 import { TOUCH_QUERY, useMedia } from '@/lib/use-media'
+import { MAX_VOICE_SECONDS, useVoiceRecorder, type VoiceNote } from '@/lib/voice-recorder'
 import type { ConversationDetail, Message } from '@/lib/types'
 import { Badge, Button, Select, Textarea, useToast } from '@/components/ui/primitives'
+import { AttachmentView, MAX_ATTACHMENT_BYTES, fileSize } from './attachment-view'
 import { CopilotPanel } from './copilot-panel'
 import { AuditDrawer } from './audit-drawer'
+
+/** 75 → "1:15" */
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 /** Channels with a 24h customer-service window (Meta): outside it only templates (WhatsApp) or a task */
 const WINDOWED = ['whatsapp', 'instagram', 'messenger']
@@ -59,6 +69,10 @@ export function MessageThread({
   const [template, setTemplate] = useState('')
   const [vars, setVars] = useState<string[]>([])
   const [sending, setSending] = useState(false)
+  // file picked, pasted or dropped, waiting for the send button (the text box is its caption)
+  const [attachment, setAttachment] = useState<{ file: File; preview: string | null } | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const filePicker = useRef<HTMLInputElement>(null)
   const [copilotOpen, setCopilotOpen] = useState(false)
   const [audit, setAudit] = useState<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
@@ -66,6 +80,33 @@ export function MessageThread({
   const touch = useMedia(TOUCH_QUERY)
   // below this width the Copilot opens over the conversation instead of beside it
   const copilotBeside = useMedia('(min-width: 1280px)')
+
+  async function sendVoice(note: VoiceNote) {
+    setSending(true)
+    try {
+      const form = new FormData()
+      form.append('voice', 'true')
+      form.append('durationSec', note.durationSec.toFixed(1))
+      form.append('file', note.blob, 'voz.wav')
+      await api.upload(`conversations/${conversationId}/attachments`, form)
+    } catch (e) {
+      toast.show((e as Error).message, 'err')
+    } finally {
+      setSending(false)
+      void mutate(`conversations/${conversationId}/messages`)
+    }
+  }
+  const recorder = useVoiceRecorder({
+    onRecorded: (note) => void sendVoice(note),
+    onError: (message) => toast.show(message, 'err'),
+  })
+
+  useEffect(() => {
+    const preview = attachment?.preview
+    return () => {
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [attachment])
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
@@ -109,6 +150,20 @@ export function MessageThread({
     )
   }
 
+  // free-form sending: a person has the conversation and the 24h window is open
+  const canAttach = isHuman && windowOpen && !sending && !recorder.recording
+
+  function attach(file: File | null | undefined) {
+    if (!file || !canAttach) return
+    if (!file.size) return toast.show('Este arquivo está vazio.', 'err')
+    if (file.size > MAX_ATTACHMENT_BYTES)
+      return toast.show('Arquivo acima de 16 MB: o WhatsApp não aceita.', 'err')
+    setAttachment({
+      file,
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+    })
+  }
+
   async function send() {
     if (sending) return
     setSending(true)
@@ -120,14 +175,26 @@ export function MessageThread({
           templateName: template,
           templateVariables: vars,
         })
+        setText('')
+      } else if (attachment) {
+        // WhatsApp has no caption on an audio: what was typed stays in the box
+        const caption = attachment.file.type.startsWith('audio/') ? '' : text.trim()
+        const form = new FormData()
+        if (caption) form.append('caption', caption)
+        form.append('file', attachment.file, attachment.file.name)
+        await api.upload(`conversations/${conversationId}/attachments`, form)
+        setAttachment(null)
+        if (caption) setText('')
       } else {
         if (!text.trim()) return
         await api.post(`conversations/${conversationId}/messages`, { text: text.trim() })
+        setText('')
       }
-      setText('')
       await mutate(`conversations/${conversationId}/messages`)
     } catch (e) {
       toast.show((e as Error).message, 'err')
+      // a send the channel refused is in the conversation, marked as failed
+      void mutate(`conversations/${conversationId}/messages`)
     } finally {
       setSending(false)
     }
@@ -251,7 +318,24 @@ export function MessageThread({
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* a file dropped anywhere on the conversation is attached */}
+        <div
+          className="flex min-w-0 flex-1 flex-col"
+          onDragOver={(e) => {
+            if (!canAttach || !e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setDropping(true)
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setDropping(false)
+            attach(e.dataTransfer.files[0])
+          }}
+        >
           <div className="flex-1 space-y-2 overflow-y-auto px-3 py-4 scroll-thin sm:px-4">
             {(msgs?.items ?? []).map((m) => (
               <Bubble
@@ -268,11 +352,19 @@ export function MessageThread({
             ))}
             <div ref={bottom} />
           </div>
-          <div className="border-t bg-white p-3">
+          <div
+            className={cn(
+              'border-t bg-white p-3',
+              dropping && 'ring-2 ring-inset ring-brand-500/50',
+            )}
+          >
             {!isHuman && (
               <p className="mb-2 text-[11px] text-muted">
                 A IA está respondendo. Para enviar manualmente, assuma a conversa.
               </p>
+            )}
+            {dropping && (
+              <p className="mb-2 text-xs text-brand-700">Solte o arquivo aqui para anexar.</p>
             )}
             {!windowOpen ? (
               <div className="space-y-2">
@@ -312,33 +404,135 @@ export function MessageThread({
                   <Send className="h-3.5 w-3.5" /> Enviar template
                 </Button>
               </div>
-            ) : (
-              <div className="flex items-end gap-2">
-                <Textarea
-                  rows={2}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  disabled={!isHuman}
-                  placeholder={
-                    !isHuman
-                      ? 'Assuma a conversa para escrever'
-                      : touch
-                        ? 'Escreva sua mensagem…'
-                        : 'Escreva sua mensagem… (Enter envia, Shift+Enter quebra linha)'
-                  }
-                  onKeyDown={(e) => {
-                    // an on-screen keyboard has no Shift+Enter: there Enter breaks the line and the
-                    // button sends
-                    if (e.key === 'Enter' && !e.shiftKey && !touch) {
-                      e.preventDefault()
-                      void send()
-                    }
-                  }}
-                />
-                <Button onClick={send} disabled={sending || !isHuman || !text.trim()}>
+            ) : recorder.recording ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  className="w-9 shrink-0 px-0"
+                  onClick={recorder.cancel}
+                  title="Descartar a gravação"
+                  aria-label="Descartar a gravação"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+                <p className="flex min-w-0 flex-1 items-center gap-2 text-sm" role="status">
+                  <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" />
+                  Gravando {clock(recorder.seconds)}
+                  <span className="truncate text-[11px] text-muted">
+                    até {MAX_VOICE_SECONDS / 60} min
+                  </span>
+                </p>
+                <Button onClick={recorder.stop} title="Enviar o áudio" aria-label="Enviar o áudio">
                   <Send className="h-4 w-4" />
                 </Button>
               </div>
+            ) : (
+              <>
+                {attachment && (
+                  <div className="mb-2 flex items-center gap-2 rounded-lg border bg-slate-50 p-2">
+                    {attachment.preview ? (
+                      // a local preview of the picked file
+                      <img
+                        src={attachment.preview}
+                        alt=""
+                        className="h-12 w-12 shrink-0 rounded object-cover"
+                      />
+                    ) : (
+                      <FileText className="h-8 w-8 shrink-0 text-slate-500" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm">{attachment.file.name}</p>
+                      <p className="text-[11px] text-muted">
+                        {fileSize(attachment.file.size)}
+                        {attachment.file.type.startsWith('audio/') && ' · áudio vai sem legenda'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachment(null)}
+                      disabled={sending}
+                      aria-label="Remover o anexo"
+                      title="Remover o anexo"
+                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-50"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                {sending && <p className="mb-2 text-[11px] text-muted">Enviando…</p>}
+                <div className="flex items-end gap-2">
+                  <input
+                    ref={filePicker}
+                    type="file"
+                    hidden
+                    onChange={(e) => {
+                      attach(e.target.files?.[0])
+                      // the same file can be picked again after being removed
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button
+                    variant="ghost"
+                    className="w-9 shrink-0 px-0"
+                    disabled={!canAttach}
+                    onClick={() => filePicker.current?.click()}
+                    title="Anexar foto, vídeo ou documento (até 16 MB)"
+                    aria-label="Anexar arquivo"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                  <Textarea
+                    rows={2}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    disabled={!isHuman}
+                    placeholder={
+                      !isHuman
+                        ? 'Assuma a conversa para escrever'
+                        : attachment
+                          ? 'Legenda (opcional)…'
+                          : touch
+                            ? 'Escreva sua mensagem…'
+                            : 'Escreva sua mensagem… (Enter envia, Shift+Enter quebra linha)'
+                    }
+                    onPaste={(e) => {
+                      // a screenshot or a copied file goes in as an attachment
+                      const pasted = e.clipboardData.files[0]
+                      if (!pasted || !canAttach) return
+                      e.preventDefault()
+                      attach(pasted)
+                    }}
+                    onKeyDown={(e) => {
+                      // an on-screen keyboard has no Shift+Enter: there Enter breaks the line and
+                      // the button sends
+                      if (e.key === 'Enter' && !e.shiftKey && !touch) {
+                        e.preventDefault()
+                        void send()
+                      }
+                    }}
+                  />
+                  {text.trim() || attachment ? (
+                    <Button
+                      onClick={send}
+                      disabled={sending || !isHuman}
+                      title="Enviar"
+                      aria-label="Enviar"
+                    >
+                      <Send className="h-4 w-4" />
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      onClick={() => void recorder.start()}
+                      disabled={sending || !isHuman}
+                      title="Gravar áudio"
+                      aria-label="Gravar áudio"
+                    >
+                      <Mic className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -372,11 +566,13 @@ function Bubble({
   onFeedback: (rating: 1 | -1) => void
 }) {
   const out = m.direction === 'outbound'
+  // files the CRM can show: kept in storage, or still fetchable from the channel
+  const files = m.attachments.filter((a) => a.storageKey || a.providerMediaId)
   // a photo shows its caption (if any) and what the agent saw in it
   const body =
     m.type === 'image' && m.transcript
       ? [m.text, m.transcript].filter(Boolean).join('\n')
-      : (m.text ?? m.transcript ?? `[${m.type}]`)
+      : (m.text ?? m.transcript ?? (files.length ? null : `[${m.type}]`))
   const StatusIcon =
     m.status === 'read'
       ? CheckCheck
@@ -404,7 +600,8 @@ function Bubble({
               out ? 'text-white/80' : 'text-muted',
             )}
           >
-            <Mic className="h-3 w-3" /> {out ? 'Enviado em áudio' : 'Áudio transcrito'}
+            <Mic className="h-3 w-3" />{' '}
+            {out ? 'Enviado em áudio' : m.transcript ? 'Áudio transcrito' : 'Áudio'}
           </p>
         )}
         {m.type === 'image' && m.transcript && (
@@ -415,7 +612,12 @@ function Bubble({
         {m.type === 'template' && (
           <p className="mb-1 text-[11px] text-white/80">Template: {m.templateName}</p>
         )}
-        <p className="whitespace-pre-wrap break-words">{body}</p>
+        {files.map((a) => (
+          <div key={a.id} className={cn(body && 'mb-1.5')}>
+            <AttachmentView a={a} out={out} />
+          </div>
+        ))}
+        {body && <p className="whitespace-pre-wrap break-words">{body}</p>}
         <div
           className={cn(
             'mt-1 flex items-center justify-end gap-2 text-[10px]',
