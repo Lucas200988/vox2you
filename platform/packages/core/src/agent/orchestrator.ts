@@ -35,6 +35,14 @@ import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
 import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
 import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
+import {
+  acceptedTier,
+  hasPriceTiers,
+  openCatalog,
+  tablesAhead,
+  tierAccess,
+  tierHints,
+} from './price-tiers.js'
 import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
 import {
   PAYMENT_LINK_BY_TEAM,
@@ -770,6 +778,7 @@ export class AgentOrchestrator {
     const catalog = await tools.getCatalog()
     ctx.toolCalls.push(catalog)
     ctx.catalog = catalog.output ?? []
+    ctx.tiers = await this.priceTiers(ctx)
     // Both modes can invite to the visit at any point (the closer when the lead wants to see the
     // school before deciding), so slots are always on hand (cheap: internal calendar / cached).
     void c
@@ -777,6 +786,35 @@ export class AgentOrchestrator {
     const slots = await tools.getAvailableSlots({ days: sdr ? 5 : 7 })
     ctx.toolCalls.push({ ...slots, output: slots.output?.map((s) => s.start.toISOString()) })
     ctx.slots = slots.output ?? []
+  }
+
+  /**
+   * Closer with more than one price table: which tables this reply may use. The full price is
+   * always open; the others open one at a time, from what the customer already heard and how they
+   * answer now. Null when the unit has a single table (or the agent does not quote at all).
+   */
+  private async priceTiers(ctx: AgentContext) {
+    if (ctx.settings.salesMode !== 'closer' || !ctx.catalog || !hasPriceTiers(ctx.catalog))
+      return null
+    const sent = await this.deps.db.message.findMany({
+      where: { conversationId: ctx.input.conversationId, direction: 'outbound' },
+      orderBy: { createdAt: 'desc' },
+      take: 80,
+      select: { text: true },
+    })
+    return tierAccess({
+      catalog: ctx.catalog,
+      sentTexts: sent.map((m) => m.text ?? ''),
+      text: ctx.text,
+      classification: ctx.classification,
+      attempt: ctx.objection?.attempt ?? ctx.memory.objectionAttempts + 1,
+      limit: ctx.settings.handoffRules.onObjectionAttempts ?? 0,
+    })
+  }
+
+  /** The catalog as far as this reply may quote it and enroll with it. */
+  private pricedCatalog(ctx: AgentContext) {
+    return ctx.catalog && ctx.tiers ? openCatalog(ctx.catalog, ctx.tiers) : ctx.catalog
   }
 
   /**
@@ -887,6 +925,7 @@ export class AgentOrchestrator {
     if (ctx.settings.reactions && inbound?.providerMessageId) hints.push(REACTION_HINT)
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
     if (justHandedBack(ctx.memory.recent)) hints.push(HANDED_BACK_HINT)
+    if (ctx.catalog && ctx.tiers) hints.push(...tierHints(ctx.catalog, ctx.tiers))
     hints.push(
       styleHint({
         recent: ctx.memory.recent,
@@ -956,7 +995,7 @@ export class AgentOrchestrator {
       reply: ctx.finalReply ?? '',
       trustedText,
       salesMode: ctx.settings.salesMode,
-      catalog: ctx.catalog,
+      catalog: this.pricedCatalog(ctx),
       knowledge: ctx.knowledge,
       slots: ctx.slots,
       memory: ctx.memory,
@@ -995,7 +1034,7 @@ export class AgentOrchestrator {
       reply: ctx.finalReply ?? '',
       trustedText,
       salesMode: ctx.settings.salesMode,
-      catalog: ctx.catalog,
+      catalog: this.pricedCatalog(ctx),
       knowledge: ctx.knowledge,
       slots: ctx.slots,
       memory: ctx.memory,
@@ -1052,7 +1091,11 @@ export class AgentOrchestrator {
     const user = PromptRegistry.render(prompt.content, {
       reply: ctx.finalReply ?? '',
       catalog_summary: ctx.catalog
-        ? AgentTools.renderCatalog(ctx.catalog, { hidePricing: ctx.settings.salesMode === 'sdr' })
+        ? AgentTools.renderCatalog(this.pricedCatalog(ctx) ?? ctx.catalog, {
+            hidePricing: ctx.settings.salesMode === 'sdr',
+            // the verifier checks the reply against every table this reply could use
+            allTiers: Boolean(ctx.tiers),
+          })
         : '',
       knowledge: KnowledgeSearchService.render(ctx.knowledge),
       facts: renderFacts(ctx.memory.facts),
@@ -1241,8 +1284,11 @@ export class AgentOrchestrator {
       if (action.type === 'handoff') {
         // the model may not give up on an objection early: the system hands off after the last attempt.
         // A closer asked for a condition outside the catalog is the exception: a person decides discounts.
+        // ...unless the course still has a price table to open: then the amount is the agent's to work
         const specialCondition =
-          closer && Boolean(ctx.classification?.signals.includes('discount_request'))
+          closer &&
+          Boolean(ctx.classification?.signals.includes('discount_request')) &&
+          !(ctx.catalog && ctx.tiers && tablesAhead(ctx.catalog, ctx.tiers))
         if (this.overcoming(ctx) && !specialCondition) continue
         ctx.decision = 'handoff'
         ctx.handoffReason = action.reason
@@ -1342,7 +1388,12 @@ export class AgentOrchestrator {
    */
   private async sendPaymentLink(ctx: AgentContext, action: PaymentLinkAction): Promise<boolean> {
     const { db } = this.deps
-    const res = resolveEnrollment(ctx.catalog, action)
+    const tiers = ctx.tiers
+    const res = resolveEnrollment(
+      this.pricedCatalog(ctx),
+      action,
+      tiers ? (productId) => acceptedTier(productId, tiers) ?? 'standard' : undefined,
+    )
     const started = Date.now()
     if (!res.ok) {
       ctx.toolCalls.push({
@@ -1408,6 +1459,17 @@ export class AgentOrchestrator {
             paymentStatus: 'pending',
           },
         }))
+      // the lead closed on another price table than the one the deal was opened with
+      if (deal.offerId !== offer.id)
+        await tx.deal.update({
+          where: { id: deal.id },
+          data: {
+            offerId: offer.id,
+            amount,
+            installments: offer.installmentsMax,
+            conditions: offer.display,
+          },
+        })
       const pending = await tx.payment.findFirst({
         where: { dealId: deal.id, status: 'pending', paymentUrl: url },
       })

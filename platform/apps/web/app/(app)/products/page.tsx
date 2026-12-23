@@ -18,9 +18,18 @@ import {
   useToast,
 } from '@/components/ui/primitives'
 
+type OfferTier = 'standard' | 'referral' | 'last_resort'
+const TIER_ORDER: Record<string, number> = { standard: 0, referral: 1, last_resort: 2 }
+const TIER_LABEL: Record<OfferTier, string> = {
+  standard: 'Preço cheio (sem subsídio)',
+  referral: 'Subsídio 1 (troca por indicações)',
+  last_resort: 'Subsídio 2 (última condição)',
+}
+
 interface Offer {
   id: string
   name: string
+  tier?: OfferTier
   listPrice: string
   promoPrice: string | null
   installmentsMax: number | null
@@ -175,47 +184,55 @@ export default function ProductsPage() {
                 )}
               </div>
               {p.offers.length ? (
-                p.offers.map((o) => (
-                  <div
-                    key={o.id}
-                    className="flex items-center justify-between rounded-md border px-2 py-1.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-medium">
-                        {o.name} {o.status !== 'active' && <Badge tone="slate">inativa</Badge>}
-                        {o.unitId === null && <Badge tone="blue">todas unidades</Badge>}
-                        {o.paymentUrl ? (
-                          <Badge tone="green">link de pagamento</Badge>
-                        ) : (
-                          <Badge tone="amber">sem link de pagamento</Badge>
-                        )}
-                      </p>
-                      <p className="text-muted">
-                        {o.promoPrice ? (
-                          <>
-                            <s>{brl(o.listPrice)}</s> {brl(o.promoPrice)}
-                          </>
-                        ) : (
-                          brl(o.listPrice)
-                        )}
-                        {o.installmentsMax && o.installmentValue
-                          ? ` · ${o.installmentsMax}x ${brl(o.installmentValue)}`
-                          : ''}{' '}
-                        · desconto máx {Number(o.maxDiscountPct)}%
-                        {o.validTo ? ` · até ${o.validTo.slice(0, 10)}` : ''}
-                      </p>
+                [...p.offers]
+                  .sort(
+                    (a, b) =>
+                      (TIER_ORDER[a.tier ?? 'standard'] ?? 0) -
+                      (TIER_ORDER[b.tier ?? 'standard'] ?? 0),
+                  )
+                  .map((o) => (
+                    <div
+                      key={o.id}
+                      className="flex items-center justify-between rounded-md border px-2 py-1.5 text-xs"
+                    >
+                      <div>
+                        <p className="font-medium">
+                          {o.name} {o.status !== 'active' && <Badge tone="slate">inativa</Badge>}
+                          {o.tier === 'referral' && <Badge tone="violet">subsídio 1</Badge>}
+                          {o.tier === 'last_resort' && <Badge tone="red">subsídio 2</Badge>}
+                          {o.unitId === null && <Badge tone="blue">todas unidades</Badge>}
+                          {o.paymentUrl ? (
+                            <Badge tone="green">link de pagamento</Badge>
+                          ) : (
+                            <Badge tone="amber">sem link de pagamento</Badge>
+                          )}
+                        </p>
+                        <p className="text-muted">
+                          {o.promoPrice ? (
+                            <>
+                              <s>{brl(o.listPrice)}</s> {brl(o.promoPrice)}
+                            </>
+                          ) : (
+                            brl(o.listPrice)
+                          )}
+                          {o.installmentsMax && o.installmentValue
+                            ? ` · ${o.installmentsMax}x ${brl(o.installmentValue)}`
+                            : ''}{' '}
+                          · desconto máx {Number(o.maxDiscountPct)}%
+                          {o.validTo ? ` · até ${o.validTo.slice(0, 10)}` : ''}
+                        </p>
+                      </div>
+                      {can('manager') && (
+                        <button
+                          type="button"
+                          className="text-brand-700 hover:underline"
+                          onClick={() => setOfferFor({ product: p, offer: o })}
+                        >
+                          editar
+                        </button>
+                      )}
                     </div>
-                    {can('manager') && (
-                      <button
-                        type="button"
-                        className="text-brand-700 hover:underline"
-                        onClick={() => setOfferFor({ product: p, offer: o })}
-                      >
-                        editar
-                      </button>
-                    )}
-                  </div>
-                ))
+                  ))
               ) : (
                 <p className="text-xs text-amber-700">
                   Sem oferta vigente — o agente não citará valores deste produto.
@@ -443,6 +460,7 @@ function OfferForm({
         const body = {
           unitId: allUnits ? null : unitId,
           name: f.get('name'),
+          tier: f.get('tier'),
           listPrice: num('listPrice') ?? 0,
           promoPrice: num('promoPrice'),
           installmentsMax: num('installmentsMax'),
@@ -476,6 +494,20 @@ function OfferForm({
           <option value="inactive">Inativa</option>
         </Select>
       </Field>
+      <div className="md:col-span-2">
+        <Field
+          label="Tabela de preço"
+          hint="O vendedor sempre começa pelo preço cheio. O subsídio 1 só é apresentado quando o cliente acha o valor alto, como troca por indicações (nunca como desconto). O subsídio 2 vem por último, quando o valor é a única coisa que falta para a matrícula: primeiro à vista no Pix e, parcelado, só na última tentativa."
+        >
+          <Select name="tier" defaultValue={offer?.tier ?? 'standard'}>
+            {(Object.keys(TIER_LABEL) as OfferTier[]).map((t) => (
+              <option key={t} value={t}>
+                {TIER_LABEL[t]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
       <Field label="Preço de lista (R$)">
         <Input
           name="listPrice"
@@ -526,7 +558,10 @@ function OfferForm({
         </Field>
       </div>
       <div className="md:col-span-2">
-        <Field label="Condições (texto que o agente pode citar)">
+        <Field
+          label="Condições (texto que o agente pode citar)"
+          hint="No subsídio 1, escreva aqui o que o cliente dá em troca (ex.: quantas indicações, com nome e WhatsApp)."
+        >
           <Textarea name="conditions" rows={2} defaultValue={offer?.conditions ?? ''} />
         </Field>
       </div>

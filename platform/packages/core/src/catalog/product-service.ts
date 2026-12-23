@@ -1,7 +1,17 @@
 import type { Db, Prisma } from '@vox/db'
-import { formatBrl, slugify } from '@vox/shared'
+import { formatBrl, OFFER_TIERS, slugify, type OfferTier } from '@vox/shared'
 import { NotFoundError } from '../errors.js'
 import type { TenantContext } from '../tenant/context.js'
+
+/** Order of the price tables: the full price first, the last price last */
+export const TIER_RANK: Record<OfferTier, number> = { standard: 0, referral: 1, last_resort: 2 }
+
+/** The price table stored on an offer; anything unknown counts as the full price. */
+export function offerTier(value: string | null | undefined): OfferTier {
+  return (OFFER_TIERS as readonly string[]).includes(value ?? '')
+    ? (value as OfferTier)
+    : 'standard'
+}
 
 /**
  * Product catalog — the ONLY source for prices, conditions and class availability.
@@ -83,6 +93,8 @@ export class ProductService {
     const products = await this.list(ctx, unitId)
     return products.map((p) => {
       const offers = ProductService.pickActiveOffers(p.offers, unitId, now)
+        .map((o) => ({ ...o, tier: offerTier(o.tier) }))
+        .sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier])
       const classes = p.classSchedules.filter((c) => c.unitId === unitId && (c.status === 'open' || c.status === 'full') && (!c.endsOn || c.endsOn >= now))
       return {
         id: p.id,
@@ -102,6 +114,8 @@ export class ProductService {
         offers: offers.map((o) => ({
           id: o.id,
           name: o.name,
+          /** Price table: the agent starts from `standard` and opens the others one at a time */
+          tier: o.tier,
           listPrice: Number(o.listPrice),
           promoPrice: o.promoPrice !== null ? Number(o.promoPrice) : null,
           installmentsMax: o.installmentsMax,

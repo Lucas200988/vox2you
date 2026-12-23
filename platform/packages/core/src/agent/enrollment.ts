@@ -1,4 +1,4 @@
-import type { AgentAction } from '@vox/shared'
+import type { AgentAction, OfferTier } from '@vox/shared'
 import type { AgentCatalog, AgentCatalogProduct } from '../catalog/product-service.js'
 import type { BudgetStep } from './budget.js'
 
@@ -52,10 +52,14 @@ export function offerAmount(offer: Pick<CatalogOffer, 'listPrice' | 'promoPrice'
     : offer.listPrice
 }
 
-/** Product, offer and class an enrollment action points to, resolved against the live catalog. */
+/**
+ * Product, offer and class an enrollment action points to, resolved against the live catalog.
+ * `tierOf`: for a course with several price tables, the table the customer last heard.
+ */
 export function resolveEnrollment(
   catalog: AgentCatalog | null,
   action: Pick<PaymentLinkAction, 'productSlug' | 'offerName' | 'className'>,
+  tierOf?: (productId: string) => OfferTier,
 ): EnrollmentResolution {
   const wanted = fold(action.productSlug)
   const product = (catalog ?? []).find((p) => fold(p.slug) === wanted || fold(p.name) === wanted)
@@ -70,6 +74,12 @@ export function resolveEnrollment(
       ? matches
       : product.offers.filter((o) => fold(o.name).includes(name) || name.includes(fold(o.name)))
     if (loose.length === 1) offer = loose[0]
+  }
+  // several price tables and no offer named: the table the customer last heard
+  if (!offer && tierOf) {
+    const tier = tierOf(product.id)
+    const inTier = product.offers.filter((o) => o.tier === tier)
+    if (inTier.length === 1) offer = inTier[0]
   }
   // more than one condition and no clear choice: the system does not guess an amount
   if (!offer) return { ok: false, code: 'ambiguous_offer', product }
@@ -178,7 +188,7 @@ export function closerModeRules(visitLabel: string): string {
     '- Investimento: valores, parcelas, condições, turmas, datas e vagas vêm EXCLUSIVAMENTE do <catalog>. Antes do valor, resuma em 1 frase o que a pessoa conquista. Diga "o investimento é…", nunca "o preço de tabela é…". Curso sem oferta cadastrada: não cite valor; diga que a equipe passa e use a ação handoff.',
     '- Peça a venda: sempre que apresentar o investimento, ou quando a pessoa mostrar que aprovou, termine com uma pergunta cuja resposta confirma a matrícula, de preferência com duas opções ("prefere garantir a sua vaga no pix ou no cartão?", "fica melhor a turma de terça ou a de sábado?"). Na mensagem do valor e do pedido da venda: sem emoji e sem brincadeira.',
     '- Gatilhos: use só os "Gatilhos de venda autorizados" do <sales_brain>, um por mensagem, quando fizer sentido. Vagas: só o número que aparece no <catalog> para a turma (nunca "últimas vagas"). Prazo: só a data que está no <catalog>, na oferta ou que a própria pessoa contou. Nunca invente prazo, reajuste, bônus ou campanha.',
-    '- Desconto: nunca ofereça sem a pessoa pedir. Se pedir, confirme antes que o curso está aprovado e ofereça apenas a condição cadastrada na oferta, ligada a decidir agora. Para qualquer condição fora do <catalog>, diga que vai consultar a coordenação e use a ação handoff (motivo: condição especial).',
+    '- Desconto: a VOX é franquia e não trabalha com desconto; você não oferece nem promete nenhum por conta própria. O valor de partida é sempre o do <catalog>, com as condições que a própria oferta traz: sustente-o com o que a pessoa conquista. Uma condição diferente só existe quando uma instrução desta mensagem a liberar ("CONDIÇÃO LIBERADA" ou "CONDIÇÕES JÁ APRESENTADAS"): use exatamente aquele valor, do jeito indicado ali, e nunca cite valor menor por conta própria. Se a pessoa pedir uma condição que não está no <catalog> nem foi liberada, diga que vai consultar a coordenação e use a ação handoff (motivo: condição especial).',
     '- Matrícula: quando a pessoa disser que quer se matricular, escolher a forma de pagamento ou pedir o link, use a ação send_payment_link com o productSlug do curso (offerName se o curso tiver mais de uma oferta; className se ela escolheu a turma) e responda só com uma frase curta de comemoração. O sistema anexa o link, o valor e os próximos passos. NUNCA escreva link, chave pix ou dados bancários por conta própria, e nunca diga que enviou o link sem incluir essa ação na mesma resposta.',
     '- Depois do link: você não enxerga o pagamento. Nunca diga que o pagamento caiu ou que a vaga está confirmada. Se a pessoa avisar que pagou ou mandar o comprovante, agradeça, comemore e use a ação handoff (motivo: "pagamento informado: confirmar e dar boas-vindas"). Se ela tiver dificuldade com o link, ajude em 1 mensagem; se continuar, handoff.',
     '- Objeções (valor, tempo, "vou pensar", "ano que vem", decisor, confiança): contornar é trabalho SEU. Acolha em poucas palavras, sem repetir um acolhimento que já usou, isole ("tirando isso, está aprovado?"), responda com o argumento do <sales_brain> e peça a venda de novo. Nunca repita o mesmo argumento. Você tem até 3 tentativas; não ofereça consultor humano por causa de objeção (o sistema transfere sozinho depois da última).',

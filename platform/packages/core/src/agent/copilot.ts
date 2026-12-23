@@ -60,6 +60,8 @@ export class CopilotService {
       facts: renderFacts(memory.facts),
       catalog_summary: AgentTools.renderCatalog(catalog, {
         hidePricing: settings.salesMode === 'sdr',
+        // the consultant sees every price table, each with when it applies
+        allTiers: true,
       }),
       knowledge: KnowledgeSearchService.render(knowledge, 3000),
       sales_brain: SalesBrainService.render(brain),

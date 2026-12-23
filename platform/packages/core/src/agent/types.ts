@@ -16,6 +16,7 @@ import type { SearchHit } from '../knowledge/search-service.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import type { TraceHandle } from '../providers/trace.js'
 import type { BudgetHistory } from './budget.js'
+import type { TierAccess } from './price-tiers.js'
 
 export interface AgentDeps {
   db: Db
@@ -150,6 +151,8 @@ export interface AgentContext {
   finalReply: string | null
   /** A visit was booked in this run: the unit's map pin follows the reply */
   sendVisitLocation?: boolean
+  /** Closer with more than one price table: the tables this reply may use (agent/price-tiers.ts) */
+  tiers?: TierAccess | null
   /** Set when the customer is objecting to the visit: which attempt this reply is, out of how many */
   objection?: { attempt: number; limit: number } | null
   /** The customer message that triggered this run (loaded once; null for playground/follow-ups) */

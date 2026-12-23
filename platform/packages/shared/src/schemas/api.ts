@@ -82,9 +82,19 @@ export const ProductInputSchema = z.object({
   status: z.enum(['active', 'inactive', 'draft']).default('active'),
 })
 
+/**
+ * Price table an offer belongs to. `standard`: the full price, where every negotiation starts.
+ * `referral`: the price traded for referrals from the lead. `last_resort`: the last price, kept
+ * for when price is the only thing left between the lead and the enrollment.
+ */
+export const OFFER_TIERS = ['standard', 'referral', 'last_resort'] as const
+export type OfferTier = (typeof OFFER_TIERS)[number]
+
 export const OfferInputSchema = z.object({
   unitId: z.string().uuid().nullable().optional(),
   name: z.string().min(2),
+  /** No default here: left out of an update, the offer keeps its table */
+  tier: z.enum(OFFER_TIERS).optional(),
   listPrice: z.number().nonnegative(),
   promoPrice: z.number().nonnegative().nullable().optional(),
   installmentsMax: z.number().int().positive().nullable().optional(),

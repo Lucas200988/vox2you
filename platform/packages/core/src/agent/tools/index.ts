@@ -1,12 +1,19 @@
 import { z } from 'zod'
 import type { Db } from '@vox/db'
-import { addDays, formatInZone } from '@vox/shared'
+import { addDays, formatInZone, type OfferTier } from '@vox/shared'
 import { ProductService, type AgentCatalog } from '../../catalog/product-service.js'
 import { KnowledgeSearchService, type SearchHit } from '../../knowledge/search-service.js'
 import { AppointmentService } from '../../scheduling/appointment-service.js'
 import type { Providers } from '../../providers/index.js'
 import type { AvailableSlot } from '../../providers/calendar.js'
 import type { TenantContext } from '../../tenant/context.js'
+
+/** How each price table is marked when a catalog is rendered with all of them */
+const TIER_NOTE: Record<OfferTier, string> = {
+  standard: '',
+  referral: ' [subsídio por indicação: só em troca de indicações, nunca como desconto]',
+  last_resort: ' [última condição: só quando o valor é o único ponto que falta]',
+}
 
 /**
  * Deterministic tool layer. Tools are invoked by the orchestrator (never by free-form LLM calls),
@@ -157,7 +164,14 @@ export class AgentTools {
    * `hidePricing` (SDR mode) strips offers, prices, durations and class schedules: the model only
    * learns which programs exist and whom they serve, so it cannot quote what it never saw.
    */
-  static renderCatalog(catalog: AgentCatalog, opts: { hidePricing?: boolean } = {}): string {
+  /**
+   * `allTiers`: every offer in `catalog`, each marked with its price table (for a consultant, or a
+   * catalog already cut to the tables a reply may use). Without it, only the full price.
+   */
+  static renderCatalog(
+    catalog: AgentCatalog,
+    opts: { hidePricing?: boolean; allTiers?: boolean } = {},
+  ): string {
     if (opts.hidePricing) {
       const lines = catalog.map(
         (p) =>
@@ -167,11 +181,14 @@ export class AgentTools {
     }
     return catalog
       .map((p) => {
-        const offers = p.offers.length
-          ? p.offers
+        // the full price is where every conversation starts; the other tables reach the agent one
+        // by one, as the negotiation opens them (agent/price-tiers.ts)
+        const shown = opts.allTiers ? p.offers : p.offers.filter((o) => o.tier === 'standard')
+        const offers = shown.length
+          ? shown
               .map(
                 (o) =>
-                  `${o.name}: ${o.display}${o.validTo ? ` (válido até ${o.validTo.slice(0, 10)})` : ''}`,
+                  `${o.name}${opts.allTiers ? TIER_NOTE[o.tier] : ''}: ${o.display}${o.validTo ? ` (válido até ${o.validTo.slice(0, 10)})` : ''}`,
               )
               .join('; ')
           : 'sem oferta vigente cadastrada — NÃO cite valores'
