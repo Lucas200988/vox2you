@@ -97,13 +97,12 @@ export async function inbound(
 /** Switches the seeded unit between SDR (book the visit, never quote) and closer (may present offers). */
 export async function setSalesMode(env: TestEnv, mode: 'sdr' | 'closer'): Promise<void> {
   const unitId = env.seed.unitId
-  const current = await env.db.agentSettings.findUnique({
-    where: { unitId },
-    select: { extra: true },
-  })
+  // the unit's main agent (profile "default"): the one every seeded channel answers with
+  const where = { unitId_profile: { unitId, profile: 'default' } }
+  const current = await env.db.agentSettings.findUnique({ where, select: { extra: true } })
   const extra = { ...((current?.extra as Record<string, unknown> | null) ?? {}), salesMode: mode }
   await env.db.agentSettings.upsert({
-    where: { unitId },
+    where,
     update: { extra },
     create: { unitId, extra },
   })
