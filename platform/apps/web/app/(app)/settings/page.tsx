@@ -48,7 +48,7 @@ export default function SettingsPage() {
     if (t && TABS.some((x) => x.key === t)) setTab(t)
   }, [])
   return (
-    <div className="mx-auto max-w-5xl space-y-4 p-6">
+    <div className="mx-auto max-w-5xl space-y-4 p-3 md:p-6">
       <h1 className="text-lg font-semibold">Configurações</h1>
       <Tabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'agent' && <AgentTab />}

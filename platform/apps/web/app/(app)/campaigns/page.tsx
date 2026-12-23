@@ -173,8 +173,8 @@ export default function CampaignsPage() {
   }
 
   return (
-    <div className="space-y-4 p-4">
-      <div className="flex items-center justify-between">
+    <div className="space-y-4 p-3 md:p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold">Campanhas</h1>
           <p className="text-xs text-muted">
@@ -194,7 +194,7 @@ export default function CampaignsPage() {
         </Card>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_380px]">
         <Card className="p-0">
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted">

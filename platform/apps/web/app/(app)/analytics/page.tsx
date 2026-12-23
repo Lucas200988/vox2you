@@ -64,10 +64,13 @@ const hours = (v: number | null) =>
 const secs = (v: number | null) =>
   v === null ? '—' : v < 60 ? `${Math.round(v)}s` : `${Math.round(v / 60)} min`
 
+const daysAgo = (days: number) => new Date(Date.now() - days * 864e5).toISOString()
+
 export default function AnalyticsPage() {
   const { unitId } = useSession()
-  const [days, setDays] = useState(30)
-  const from = new Date(Date.now() - days * 864e5).toISOString()
+  // The start date is fixed when the period is chosen. Computed on every render it changed the
+  // request address each time, so the page reloaded its data in a loop and never showed it.
+  const [{ days, from }, setPeriod] = useState(() => ({ days: 30, from: daysAgo(30) }))
   const { data } = useApi<Dashboard>(
     unitId ? `analytics/dashboard?unitId=${unitId}&from=${from}` : null,
   )
@@ -78,7 +81,7 @@ export default function AnalyticsPage() {
   const maxStage = Math.max(1, ...(c?.openByStage.map((s) => s.count) ?? [1]))
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
+    <div className="mx-auto max-w-6xl space-y-4 p-3 md:p-6">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Analytics</h1>
         <div className="flex gap-1">
@@ -86,7 +89,7 @@ export default function AnalyticsPage() {
             <button
               key={d}
               type="button"
-              onClick={() => setDays(d)}
+              onClick={() => setPeriod({ days: d, from: daysAgo(d) })}
               className={cn(
                 'rounded-md px-2.5 py-1 text-xs',
                 days === d
@@ -154,7 +157,7 @@ export default function AnalyticsPage() {
               tone="amber"
             />
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <Card title="Funil (leads abertos por estágio)">
               <ul className="space-y-1.5">
                 {c!.openByStage.map((s) => (
@@ -235,7 +238,7 @@ export default function AnalyticsPage() {
               </table>
             </Card>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Card title="Conversas">
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
                 <dt className="text-muted">Conversas</dt>

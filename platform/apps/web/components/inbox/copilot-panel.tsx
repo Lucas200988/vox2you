@@ -46,12 +46,18 @@ export function CopilotPanel({
   }
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l bg-white">
+    // beside the conversation on a wide screen; over it (full screen on a phone) below that
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full flex-col bg-white shadow-xl sm:w-96 sm:border-l xl:static xl:z-auto xl:w-80 xl:shrink-0 xl:shadow-none">
       <header className="flex items-center justify-between border-b px-3 py-2">
         <p className="inline-flex items-center gap-1 text-sm font-semibold">
           <Sparkles className="h-4 w-4 text-brand-600" /> Copilot
         </p>
-        <button type="button" onClick={onClose} className="text-muted hover:text-ink">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar Copilot"
+          className="-mr-1 rounded-md p-2 text-muted hover:bg-slate-100 hover:text-ink"
+        >
           <X className="h-4 w-4" />
         </button>
       </header>

@@ -89,9 +89,9 @@ export default function ProductsPage() {
       .filter(Boolean)
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <div>
+    <div className="mx-auto max-w-6xl space-y-4 p-3 md:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-lg font-semibold">Produtos e ofertas</h1>
           <p className="text-xs text-muted">
             Esta é a única fonte de preços, condições e turmas que o agente usa. Nada aqui entra no
@@ -99,7 +99,7 @@ export default function ProductsPage() {
           </p>
         </div>
         {can('manager') && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
               title="Atualiza a descrição, o conteúdo e os argumentos dos cursos com o material oficial da VOX. Não mexe em preços, ofertas, turmas nem links."

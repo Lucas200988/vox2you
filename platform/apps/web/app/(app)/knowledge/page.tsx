@@ -80,9 +80,9 @@ export default function KnowledgePage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <div>
+    <div className="mx-auto max-w-6xl space-y-4 p-3 md:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-lg font-semibold">Base de conhecimento</h1>
           <p className="text-xs text-muted">
             Só documentos <b>publicados</b> e vigentes entram nas respostas. Publicar uma nova
@@ -93,7 +93,7 @@ export default function KnowledgePage() {
       </div>
 
       {staleCount > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
           <p>
             <b>
               {staleCount} {staleCount === 1 ? 'documento indexado' : 'documentos indexados'} com

@@ -32,13 +32,17 @@ body {
   border-color: var(--color-line);
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 8px;
+/* Styled scrollbars only where a mouse is used: on a touch screen they would stay visible and take
+   8px of an already narrow page */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 8px;
+  }
 }
 
 .scroll-thin {
@@ -60,4 +64,32 @@ body {
 
 dialog::backdrop {
   background: rgb(15 23 42 / 0.45);
+}
+
+/* Phones: a table no longer stretches to the full width (see below), so its columns would touch.
+   In the base layer, so a cell that sets its own padding keeps it. */
+@layer base {
+  @media (max-width: 767px) {
+    th:not(:last-child),
+    td:not(:last-child) {
+      padding-right: 0.75rem;
+    }
+  }
+}
+
+/* Phones */
+@media (max-width: 767px) {
+  /* iOS zooms the whole page when a focused field has text smaller than 16px */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* A wide table scrolls sideways inside its own box instead of stretching the page */
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }
