@@ -7,24 +7,39 @@ export interface WaitingMessage {
   id: string
   direction: string
   type: string
+  authorType: string
   status: string
   text: string | null
   transcript: string | null
+  createdAt: Date
 }
 
 /**
+ * A customer message carries the provider's clock, in whole seconds; a message sent carries the
+ * server's. This close together their order says nothing, and a person who wrote this soon after
+ * the customer was not answering that message.
+ */
+const SAME_MOMENT_MS = 2000
+
+/**
  * What the customer wrote after the last message that reached them, oldest first: nobody has
- * answered it yet. `newestFirst` is the end of the conversation, newest message first.
+ * answered it yet. `newestFirst` is the end of the conversation, newest message first. The agent's
+ * own reply answers all that was there when it wrote; a person's message leaves waiting what the
+ * customer wrote at the same moment.
  */
 export function waitingMessages<T extends WaitingMessage>(newestFirst: T[]): T[] {
-  const waiting: T[] = []
-  for (const m of newestFirst) {
-    if (m.direction === 'inbound') {
+  const sent = newestFirst.find((m) => m.direction !== 'inbound' && m.status !== 'failed')
+  const slack = sent && sent.authorType !== 'agent' ? SAME_MOMENT_MS : 0
+  const since = sent ? sent.createdAt.getTime() - slack : -Infinity
+  return (
+    newestFirst
       // a reaction asks for no answer
-      if (m.type !== 'reaction') waiting.push(m)
-    } else if (m.status !== 'failed') break
-  }
-  return waiting.reverse()
+      .filter(
+        (m) => m.direction === 'inbound' && m.type !== 'reaction' && m.createdAt.getTime() > since,
+      )
+      // two messages of the same second: any order, but the same one every time
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+  )
 }
 
 /** A stored message as the agent reads it: the wording the inbound processor uses on arrival. */
@@ -92,7 +107,16 @@ export class HandBackResumer {
       where: { conversationId },
       orderBy: { createdAt: 'desc' },
       take: TAIL,
-      select: { id: true, direction: true, type: true, status: true, text: true, transcript: true },
+      select: {
+        id: true,
+        direction: true,
+        type: true,
+        authorType: true,
+        status: true,
+        text: true,
+        transcript: true,
+        createdAt: true,
+      },
     })
     const waiting = waitingMessages(tail)
     const last = waiting.at(-1)

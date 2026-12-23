@@ -8,6 +8,11 @@ import { inbound, randomPhone, RUN, setupTestEnv, type TestEnv } from './helpers
  */
 describe.skipIf(!RUN)('hand-back: the agent answers what was left waiting', () => {
   let env: TestEnv
+  /**
+   * A customer message is stamped by the provider in whole seconds. Real messages are not written
+   * within the same second as the answer before them: neither are these.
+   */
+  const aMomentLater = () => new Promise((resolve) => setTimeout(resolve, 1100))
   beforeAll(async () => {
     env = await setupTestEnv()
   })
@@ -34,7 +39,9 @@ describe.skipIf(!RUN)('hand-back: the agent answers what was left waiting', () =
 
     // a person takes over; the customer writes twice and the agent stays out of it
     await conversations.setMode(ctx, conversationId, 'human', { reason: 'teste' })
+    await aMomentLater()
     const one = await inbound(env, phone, 'Vocês têm turma à noite?')
+    await aMomentLater()
     const two = await inbound(env, phone, 'E como funcionam as aulas?')
     expect(one.run?.decision ?? 'silent').toBe('silent')
     expect(two.run?.decision ?? 'silent').toBe('silent')
