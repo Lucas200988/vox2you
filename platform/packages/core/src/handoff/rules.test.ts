@@ -27,6 +27,12 @@ describe('evaluateHandoff', () => {
     expect(evaluateHandoff({ ...low, answeringAgentQuestion: true }).handoff).toBe(false)
     expect(evaluateHandoff(low).code).toBe('low_confidence')
   })
+  it('answers a vague nudge right after the team handed the conversation back', () => {
+    const nudge = { ...base, classification: c({ intent: 'unknown', confidence: 0.2 }), confidence: 0.2, text: '?', handedBack: true }
+    expect(evaluateHandoff(nudge).handoff).toBe(false)
+    // the customer asking for a person there is still a hand-off
+    expect(evaluateHandoff({ ...nudge, classification: c({ requestsHuman: true }) }).code).toBe('human_request')
+  })
   it('does not hand off simple b2b or normal messages', () => {
     expect(evaluateHandoff({ ...base, classification: c({ intent: 'b2b_inquiry' }) }).handoff).toBe(false)
     expect(evaluateHandoff({ ...base, classification: c({ intent: 'price_request' }) }).handoff).toBe(false)
@@ -58,5 +64,21 @@ describe('evaluateHandoff', () => {
     expect(countObjectionAttempts([run('price_request')])).toEqual({ attempts: 0, priceAsks: 1 })
     expect(countObjectionAttempts([run('greeting'), run('price_request'), run('price_request'), run('objection'), run('info_request', ['later'])])).toEqual({ attempts: 3, priceAsks: 2 })
     expect(countObjectionAttempts([{ classification: null }])).toEqual({ attempts: 0, priceAsks: 0 })
+  })
+  it('does not take moving forward or the budget conversation for an objection', () => {
+    // a signal the classifier carried over does not turn "sim, quero" into resistance
+    expect(isObjection({ intent: 'buying_signal', signals: ['price_objection'] })).toBe(false)
+    expect(isObjection({ intent: 'booking_request', signals: ['time_objection'] })).toBe(false)
+    expect(isObjection({ intent: 'buying_signal', signals: ['discount_request'] })).toBe(true)
+    // the closer asking the range and offering what fits
+    expect(isObjection({ intent: 'price_request', signals: ['budget_check'] })).toBe(false)
+    expect(isObjection({ intent: 'objection', signals: ['budget_fit'] })).toBe(false)
+    const run = (intent: string, signals: string[] = []) => ({ classification: { intent, signals } })
+    // budget, range, a "sim" and then the first real objection: one attempt, not four
+    expect(countObjectionAttempts([run('price_request', ['budget_check']), run('price_request', ['budget_fit']), run('buying_signal', ['price_objection']), run('objection', ['price_objection'])])).toEqual({ attempts: 1, priceAsks: 0 })
+    // a budget step is the agent's to answer even when the classifier was unsure
+    const unsure = { ...base, classification: c({ intent: 'price_request', signals: ['budget_fit'], confidence: 0.2 }), confidence: 0.2 }
+    expect(evaluateHandoff({ ...unsure, budgetStep: true }).handoff).toBe(false)
+    expect(evaluateHandoff(unsure).code).toBe('low_confidence')
   })
 })

@@ -3,6 +3,7 @@ import { truncate } from '@vox/shared'
 import type { MemorySnapshot } from './types.js'
 import { NotFoundError } from '../errors.js'
 import { countObjectionAttempts } from '../handoff/rules.js'
+import { budgetHistory } from './budget.js'
 import type { LLMProvider } from '../providers/llm.js'
 import { PromptRegistry } from '../prompts/registry.js'
 
@@ -53,6 +54,7 @@ export async function loadMemory(
           transcript: true,
           type: true,
           createdAt: true,
+          agentRun: { select: { decision: true } },
         },
       }),
       db.message.count({ where: { conversationId, direction: 'inbound' } }),
@@ -69,7 +71,14 @@ export async function loadMemory(
         select: { decision: true },
       }),
       db.agentRun.findMany({
-        where: { conversationId, kind: { in: ['reply', 'playground'] }, decision: 'reply' },
+        where: {
+          conversationId,
+          kind: { in: ['reply', 'playground'] },
+          decision: 'reply',
+          // a hand-off closes the count: handed back, the agent has its attempts again, or the
+          // customer's next objection would go straight to a consultant
+          ...(conversation.handoffAt ? { createdAt: { gt: conversation.handoffAt } } : {}),
+        },
         orderBy: { createdAt: 'desc' },
         take: 40,
         select: { classification: true },
@@ -138,6 +147,7 @@ export async function loadMemory(
         authorType: m.authorType,
         text: m.text ?? m.transcript ?? `[${m.type}]`,
         createdAt: m.createdAt,
+        handoff: m.authorType === 'agent' && m.agentRun?.decision === 'handoff',
       })),
     facts: (conversation.lead?.facts ?? []).map((f) => ({
       id: f.id,
@@ -153,15 +163,29 @@ export async function loadMemory(
     consecutiveBlockedRuns,
     objectionAttempts: objections.attempts,
     priceAsks: objections.priceAsks,
+    budget: budgetHistory(answeredRuns),
     optedOut: conversation.contact.consents.some((c) => c.status === 'opted_out'),
   }
 }
 
-export function renderHistory(recent: MemorySnapshot['recent'], maxChars = 4000): string {
-  const lines = recent.map(
-    (m) =>
-      `${m.direction === 'inbound' ? 'Cliente' : m.authorType === 'user' ? 'Consultor(humano)' : 'Agente'}: ${truncate(m.text, 600)}`,
-  )
+/** Follows a hand-off announcement in the history once the agent is the one answering again. */
+const HANDED_BACK_NOTE =
+  '[Sistema: depois dessa mensagem a conversa ficou com a equipe e, mais tarde, foi devolvida ao agente virtual, que continua o atendimento daqui em diante.]'
+
+/**
+ * `handedBack`: the agent is answering this conversation. An earlier "vou te passar para um
+ * consultor" is then over, and is marked so: read bare, it makes the customer's next message look
+ * like someone waiting for a person.
+ */
+export function renderHistory(
+  recent: MemorySnapshot['recent'],
+  maxChars = 4000,
+  opts: { handedBack?: boolean } = {},
+): string {
+  const lines = recent.map((m) => {
+    const line = `${m.direction === 'inbound' ? 'Cliente' : m.authorType === 'user' ? 'Consultor(humano)' : 'Agente'}: ${truncate(m.text, 600)}`
+    return opts.handedBack && m.handoff ? `${line}\n${HANDED_BACK_NOTE}` : line
+  })
   let out = lines.join('\n')
   while (out.length > maxChars && lines.length > 2) {
     lines.shift()

@@ -170,7 +170,8 @@ export class FollowUpExecutor {
       catalog_summary: AgentTools.renderCatalog(catalog, {
         hidePricing: settings.salesMode === 'sdr',
       }),
-      last_messages: renderHistory(memory.recent.slice(-6), 1500),
+      // follow-ups only go out while the agent holds the conversation
+      last_messages: renderHistory(memory.recent.slice(-6), 1500, { handedBack: true }),
       agent_name: settings.agentName,
     })
     const user = `${composed}\n\n${followUpDirectives({

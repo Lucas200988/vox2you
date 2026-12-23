@@ -34,10 +34,13 @@ import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
 import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
+import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
+import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
 import {
   PAYMENT_LINK_BY_TEAM,
   PAYMENT_LINK_QUESTION,
   claimsPaymentLink,
+  closerBudgetHint,
   closerModeRules,
   closerObjectionHint,
   paymentLinkText,
@@ -80,6 +83,11 @@ const SAFE_FALLBACK =
   'Deixa eu confirmar essa informação certinha com a equipe para não te passar nada errado. Já te retorno por aqui.'
 const OPT_OUT_ACK =
   'Entendido, não vou mais te enviar mensagens. Se precisar de algo no futuro, é só chamar por aqui.'
+const HANDED_BACK_HINT =
+  'RETOMADA: você tinha avisado que um consultor assumiria a conversa, mas ela foi devolvida a você. Continue o atendimento com naturalidade, do ponto em que parou: responda o que ficou pendente no histórico e siga com o próximo passo. Não diga de novo que vai transferir, não prometa que um consultor vai responder e não comente a transferência. Se a pessoa ficou esperando, um pedido de desculpas curto pela demora basta.'
+/** The customer's own words asking for a person */
+const ASKS_FOR_PERSON =
+  /\b(atendente|humano|humana|pessoa|algu[eé]m|consultor|consultora|vendedor|vendedora|gerente|respons[aá]vel)\b/i
 
 /**
  * AgentOrchestrator — state machine that runs the reasoning pipeline for one inbound message.
@@ -538,7 +546,7 @@ export class AgentOrchestrator {
       products: products.map((p) => `${p.slug} (${p.name})`).join(', '),
       signals_catalog: SalesBrainService.signalsCatalog(ctx.salesBrain),
       facts: renderFacts(ctx.memory.facts),
-      recent_history: renderHistory(ctx.memory.recent.slice(-8), 2500),
+      recent_history: this.history(ctx, 8, 2500),
     })
     const res = await callJson(providers.llm, {
       model: ctx.settings.models.classify,
@@ -573,13 +581,35 @@ export class AgentOrchestrator {
       ctx.classification.needsCatalog = true
     if (/\b(agendar|marcar|visita|aula experimental|conhecer a escola|passar a[ií])\b/.test(lower))
       ctx.classification.needsCalendar = true
-    if (/\b(atendente|humano|pessoa|algu[eé]m da equipe|falar com algu[eé]m)\b/.test(lower))
-      ctx.classification.requestsHuman = true
+    if (wantsPerson(lower)) ctx.classification.requestsHuman = true
     if (
       /desconto|faz por menos|abatimento/.test(lower) &&
       !ctx.classification.signals.includes('discount_request')
     )
       ctx.classification.signals.push('discount_request')
+    if (justHandedBack(ctx.memory.recent))
+      ctx.classification = ownHumanRequest(ctx.classification, ctx.text)
+    // the closer answers "depende do orçamento" by asking the range and then offering what fits
+    ctx.classification = withBudgetStep(
+      ctx.classification,
+      ctx.settings.salesMode === 'closer'
+        ? budgetStep({
+            text: ctx.text,
+            classification: ctx.classification,
+            recent: ctx.memory.recent,
+            facts: ctx.memory.facts,
+            history: ctx.memory.budget,
+          })
+        : null,
+    )
+  }
+
+  /**
+   * The conversation as the models read it. The agent is the one answering, so a hand-off announced
+   * earlier is marked as over.
+   */
+  private history(ctx: AgentContext, last: number, maxChars: number): string {
+    return renderHistory(ctx.memory.recent.slice(-last), maxChars, { handedBack: true })
   }
 
   private async extract(ctx: AgentContext) {
@@ -595,7 +625,7 @@ export class AgentOrchestrator {
     })
     const user = PromptRegistry.render(prompt.content, {
       known_facts: renderFacts(ctx.memory.facts),
-      recent_history: renderHistory(ctx.memory.recent.slice(-6), 2000),
+      recent_history: this.history(ctx, 6, 2000),
       products: products.map((p) => p.slug).join(', '),
     })
     const res = await callJson(providers.llm, {
@@ -654,19 +684,27 @@ export class AgentOrchestrator {
     ctx.stageSuggestion = stage
   }
 
-  /** The customer is objecting and the agent still has attempts left before a consultant takes over. */
+  /**
+   * The customer is objecting and the agent still has attempts left before a consultant takes over,
+   * or the agent is in the middle of the budget conversation: either way the reply is its to send.
+   */
   private overcoming(ctx: AgentContext): boolean {
-    return stillOvercoming({
-      objection: Boolean(ctx.objection),
-      objectionAttempts: ctx.memory.objectionAttempts,
-      rules: ctx.settings.handoffRules,
-    })
+    return (
+      Boolean(budgetStepOf(ctx.classification)) ||
+      stillOvercoming({
+        objection: Boolean(ctx.objection),
+        objectionAttempts: ctx.memory.objectionAttempts,
+        rules: ctx.settings.handoffRules,
+      })
+    )
   }
 
   private checkHandoff(ctx: AgentContext): boolean {
     const c = ctx.classification!
+    const budget = Boolean(budgetStepOf(c))
     // asking the price again after the visit was offered is resistance to the visit, like any objection
-    const objection = isObjection(c) || (c.intent === 'price_request' && ctx.memory.priceAsks > 0)
+    const objection =
+      !budget && (isObjection(c) || (c.intent === 'price_request' && ctx.memory.priceAsks > 0))
     const limit = ctx.settings.handoffRules.onObjectionAttempts ?? 0
     ctx.objection =
       objection && limit > 0 ? { attempt: ctx.memory.objectionAttempts + 1, limit } : null
@@ -682,6 +720,8 @@ export class AgentOrchestrator {
       rules: ctx.settings.handoffRules,
       signals: c.signals,
       answeringAgentQuestion: answersAgentQuestion(ctx.memory.recent),
+      handedBack: justHandedBack(ctx.memory.recent),
+      budgetStep: budget,
     })
     if (decision.handoff) {
       ctx.handoffReason = decision.reason ?? decision.code ?? 'handoff'
@@ -819,7 +859,8 @@ export class AgentOrchestrator {
         ? `${ctx.memory.lead.stageName} (${ctx.memory.lead.stageKey})`
         : 'novo',
       now: formatInZone(new Date(), ctx.unit.timezone, 'EEEE, dd/MM/yyyy HH:mm'),
-      max_chars: ctx.settings.maxReplyChars,
+      // what an ordinary message aims at; the configured maximum is enforced by the guardrails
+      max_chars: replyTarget(ctx.settings.maxReplyChars),
       max_questions: ctx.settings.maxQuestionsPerReply,
       mode_hints: modeHints.join('\n'),
     })
@@ -833,15 +874,28 @@ export class AgentOrchestrator {
           `ATENÇÃO: a resposta anterior foi rejeitada pela validação: ${feedback.map((i) => i.message).join('; ')}. Reescreva corrigindo esses pontos e sem citar valores/horários que não estejam no catálogo.`,
         ]
       : []
-    if (ctx.objection)
+    const closer = ctx.settings.salesMode === 'closer'
+    const budget = budgetStepOf(ctx.classification)
+    if (budget) hints.push(closerBudgetHint(budget))
+    else if (ctx.objection)
       hints.push(
-        ctx.settings.salesMode === 'closer'
+        closer
           ? closerObjectionHint(ctx.objection.attempt, ctx.objection.limit)
           : objectionHint(ctx.objection.attempt, ctx.objection.limit),
       )
     const inbound = await this.inboundMessage(ctx)
     if (ctx.settings.reactions && inbound?.providerMessageId) hints.push(REACTION_HINT)
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
+    if (justHandedBack(ctx.memory.recent)) hints.push(HANDED_BACK_HINT)
+    hints.push(
+      styleHint({
+        recent: ctx.memory.recent,
+        firstName: ctx.memory.contact.firstName,
+        target: replyTarget(ctx.settings.maxReplyChars),
+        max: ctx.settings.maxReplyChars,
+        closer,
+      }),
+    )
     const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
     const model =
       ctx.classification &&
@@ -850,7 +904,7 @@ export class AgentOrchestrator {
       ctx.classification.intent !== 'complaint'
         ? ctx.settings.models.classify
         : ctx.settings.models.generate
-    const history = renderHistory(ctx.memory.recent.slice(-12), 3500)
+    const history = this.history(ctx, 12, 3500)
     const user = `${wrapUntrusted('conversation_history', history)}\n\n${wrapUntrusted('customer_message', ctx.text)}\n\nResponda à última mensagem do cliente seguindo o formato JSON.`
     const res = await callJson(providers.llm, {
       model,
@@ -886,6 +940,13 @@ export class AgentOrchestrator {
     }
     ctx.confidence = ctx.generation.confidence
     ctx.finalReply = applyBrandName(ctx.generation.reply.trim())
+    // an opening sentence already used in this conversation goes out; the fallback text is not touched
+    if (res.data)
+      ctx.finalReply = dropRepeatedOpener(
+        ctx.finalReply,
+        ctx.memory.recent,
+        ctx.memory.contact.firstName,
+      )
     ctx.actions = [...ctx.generation.actions]
   }
 
@@ -995,7 +1056,7 @@ export class AgentOrchestrator {
         : '',
       knowledge: KnowledgeSearchService.render(ctx.knowledge),
       facts: renderFacts(ctx.memory.facts),
-      recent_history: renderHistory(ctx.memory.recent.slice(-8), 2500),
+      recent_history: this.history(ctx, 8, 2500),
       policies: ctx.salesBrain.commercialRules.concat(ctx.salesBrain.forbidden).join('; '),
     })
     const res = await callJson(providers.llm, {
@@ -2153,6 +2214,40 @@ export function answersAgentQuestion(recent: AgentContext['memory']['recent']): 
     after.length <= 2 &&
     after.every((m) => m.direction === 'inbound' && m.text.trim().split(/\s+/).length <= 12)
   )
+}
+
+/**
+ * True on the customer's first turn after the team handed the conversation back: the agent's last
+ * word was the hand-off announcement and nobody has written to the customer since.
+ */
+export function justHandedBack(recent: AgentContext['memory']['recent']): boolean {
+  return recent.findLast((m) => m.direction === 'outbound')?.handoff === true
+}
+
+const WANTS_PERSON =
+  /\b(atendente|humano|humana|algu[eé]m da equipe|(falar|conversar|tratar) com (algu[eé]m|(uma |um )?(pessoa|consultor|consultora|vendedor|vendedora|gerente))|pessoa (de verdade|real)|atendid[oa] por (uma |um )?(pessoa|consultor|consultora))\b/i
+
+/**
+ * The customer's message asks for a person, whatever the classifier read. The word "pessoa" alone
+ * is not that: "sou uma pessoa tímida" and "é para uma pessoa só" are what leads write here.
+ */
+export function wantsPerson(text: string): boolean {
+  return WANTS_PERSON.test(text)
+}
+
+/**
+ * Right after a hand-back the classifier can read the agent's own announcement as the customer
+ * waiting for a person, and a plain "oi" would hand the conversation off again. There, the request
+ * for a person counts only when the customer's message asks for one.
+ */
+export function ownHumanRequest(c: Classification, text: string): Classification {
+  const requested = c.intent === 'human_request' || c.requestsHuman
+  if (!requested || ASKS_FOR_PERSON.test(text)) return c
+  return {
+    ...c,
+    intent: c.intent === 'human_request' ? 'unknown' : c.intent,
+    requestsHuman: false,
+  }
 }
 
 /**
