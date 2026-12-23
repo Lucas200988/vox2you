@@ -84,7 +84,7 @@ const STATUS_TONE: Record<string, 'green' | 'blue' | 'slate' | 'red'> = {
 export default function PromptsPage() {
   const [tab, setTab] = useState('prompts')
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
+    <div className="mx-auto max-w-6xl space-y-4 p-3 md:p-6">
       <div>
         <h1 className="text-lg font-semibold">Agente</h1>
         <p className="text-xs text-muted">
@@ -120,7 +120,7 @@ function PromptsTab() {
   const refresh = () => mutate('prompts')
 
   return (
-    <div className="grid gap-4 md:grid-cols-[260px_1fr]">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-[260px_1fr]">
       <Card>
         <ul className="space-y-1">
           {(data?.items ?? []).map((p) => (

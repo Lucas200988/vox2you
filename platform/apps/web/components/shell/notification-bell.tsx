@@ -89,7 +89,7 @@ export function NotificationBell() {
         )}
       </button>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-80 overflow-hidden rounded-xl border bg-white shadow-lg">
+        <div className="fixed inset-x-2 top-12 z-30 mt-1 overflow-hidden rounded-xl border bg-white shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:w-80">
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-sm font-medium">Notificações</span>
             {unread > 0 && (

@@ -90,15 +90,15 @@ export default function LeadPage({ params }: { params: Promise<{ id: string }> }
   const refresh = () => mutate(`leads/${id}`)
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <header className="flex items-start justify-between rounded-2xl border bg-white p-5 shadow-soft">
-        <div className="flex items-center gap-4">
+    <div className="mx-auto max-w-6xl space-y-4 p-3 md:p-6">
+      <header className="flex flex-col gap-3 rounded-2xl border bg-white p-4 shadow-soft sm:flex-row sm:items-start sm:justify-between sm:p-5">
+        <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4">
           <Avatar name={lead.contact.name ?? lead.contact.phone} size="lg" />
-          <div>
-            <h1 className="text-lg font-semibold">
+          <div className="min-w-0">
+            <h1 className="break-words text-lg font-semibold">
               {lead.contact.name ?? lead.contact.phone ?? 'Lead'}
             </h1>
-            <p className="text-xs text-muted">
+            <p className="break-words text-xs text-muted">
               {lead.contact.phone} {lead.contact.email && `· ${lead.contact.email}`}{' '}
               {lead.contact.city && `· ${lead.contact.city}`}{' '}
               {lead.contact.company && `· ${lead.contact.company.name}`}
@@ -126,7 +126,7 @@ export default function LeadPage({ params }: { params: Promise<{ id: string }> }
             </div>
           </div>
         </div>
-        <div className="text-right text-xs text-muted">
+        <div className="text-xs text-muted sm:shrink-0 sm:text-right">
           <p>Criado {fmtDate(lead.createdAt)}</p>
           <p>Última interação {fmtDate(lead.lastInteractionAt)}</p>
           <p>

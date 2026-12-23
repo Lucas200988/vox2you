@@ -1,10 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { Bot, RefreshCw, Send, User } from 'lucide-react'
+import { Bot, RefreshCw, ScanSearch, Send, SlidersHorizontal, User, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { DECISION_LABELS, INTENT_LABELS, cn } from '@/lib/utils'
+import { TOUCH_QUERY, useMedia } from '@/lib/use-media'
 import type { AgentRunRow } from '@/lib/types'
 import { Badge, Button, Field, Input, Select, Textarea } from '@/components/ui/primitives'
 import { RunDetails } from '@/components/inbox/audit-drawer'
@@ -52,8 +53,24 @@ function parseFacts(raw: string): Array<{ key: string; value: string }> {
     .map(([key, value]) => ({ key: key!, value: value! }))
 }
 
+function ClosePanel({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Fechar"
+      onClick={onClick}
+      className="rounded-md p-2 text-muted hover:bg-slate-100 hover:text-ink xl:hidden"
+    >
+      <X className="h-5 w-5" />
+    </button>
+  )
+}
+
 export default function PlaygroundPage() {
   const { unitId } = useSession()
+  const touch = useMedia(TOUCH_QUERY)
+  // the settings or the inspector shown over the chat while the screen is too narrow for three columns
+  const [panel, setPanel] = useState<'config' | 'inspector' | null>(null)
   const [profile, setProfile] = useState(MAIN_AGENT)
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<
@@ -109,9 +126,36 @@ export default function PlaygroundPage() {
   }
 
   return (
-    <div className="flex h-full">
-      <aside className="w-72 shrink-0 space-y-3 overflow-y-auto border-r bg-white p-4 scroll-thin">
-        <h1 className="text-sm font-semibold">Playground do agente</h1>
+    <div className="flex h-full flex-col xl:flex-row">
+      {/* Below xl the three columns do not fit: the chat stays and the other two open over it */}
+      <div className="flex items-center justify-between gap-2 border-b bg-white px-3 py-2 xl:hidden">
+        <Button size="sm" variant="secondary" onClick={() => setPanel('config')}>
+          <SlidersHorizontal className="h-3.5 w-3.5" /> Ajustes
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setPanel('inspector')}>
+          <ScanSearch className="h-3.5 w-3.5" /> Inspetor
+        </Button>
+      </div>
+      {panel && (
+        <button
+          type="button"
+          aria-label="Fechar painel"
+          onClick={() => setPanel(null)}
+          className="fixed inset-0 z-30 bg-slate-900/30 xl:hidden"
+        />
+      )}
+      <aside
+        className={cn(
+          'space-y-3 overflow-y-auto bg-white p-4 scroll-thin xl:static xl:block xl:w-72 xl:shrink-0 xl:border-r xl:shadow-none',
+          panel === 'config'
+            ? 'fixed inset-y-0 left-0 z-40 w-full shadow-xl sm:w-96 sm:border-r'
+            : 'hidden',
+        )}
+      >
+        <div className="flex items-center justify-between">
+          <h1 className="text-sm font-semibold">Playground do agente</h1>
+          <ClosePanel onClick={() => setPanel(null)} />
+        </div>
         <p className="text-[11px] text-muted">
           Simule conversas antes de publicar mudanças. Nada é enviado ao WhatsApp; o lead fica em um
           sandbox.
@@ -192,8 +236,8 @@ export default function PlaygroundPage() {
           />
         )}
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex-1 space-y-2 overflow-y-auto p-4 scroll-thin">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex-1 space-y-2 overflow-y-auto p-3 scroll-thin sm:p-4">
           {messages.length === 0 && (
             <p className="text-center text-xs text-muted">
               Escreva como um cliente: "queria saber como funciona o curso", "quanto custa?", "achei
@@ -207,7 +251,7 @@ export default function PlaygroundPage() {
             >
               <div
                 className={cn(
-                  'max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
+                  'max-w-[86%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[75%]',
                   m.role === 'agent' ? 'bg-brand-600 text-white' : 'bg-white',
                 )}
               >
@@ -236,7 +280,8 @@ export default function PlaygroundPage() {
             onChange={(e) => setText(e.target.value)}
             placeholder="Mensagem do cliente"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              // an on-screen keyboard has no Shift+Enter: there the button sends
+              if (e.key === 'Enter' && !e.shiftKey && !touch) {
                 e.preventDefault()
                 void send()
               }
@@ -247,8 +292,18 @@ export default function PlaygroundPage() {
           </Button>
         </div>
       </div>
-      <aside className="w-[26rem] shrink-0 overflow-y-auto border-l bg-white p-4 text-sm scroll-thin">
-        <h2 className="mb-2 text-sm font-semibold">Inspetor</h2>
+      <aside
+        className={cn(
+          'overflow-y-auto bg-white p-4 text-sm scroll-thin xl:static xl:block xl:w-[26rem] xl:shrink-0 xl:border-l xl:shadow-none',
+          panel === 'inspector'
+            ? 'fixed inset-y-0 right-0 z-40 w-full shadow-xl sm:w-[26rem] sm:border-l'
+            : 'hidden',
+        )}
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-sm font-semibold">Inspetor</h2>
+          <ClosePanel onClick={() => setPanel(null)} />
+        </div>
         {!last ? (
           <p className="text-xs text-muted">
             Envie uma mensagem para ver classificação, fatos, retrieval, ferramentas, validação e

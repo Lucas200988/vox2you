@@ -209,14 +209,16 @@ export function Tabs({
   onChange: (k: string) => void
 }) {
   return (
-    <div className="flex gap-1 border-b">
+    // the row scrolls sideways when the tabs do not fit (phones); the bottom line is a shadow so the
+    // scroll container does not clip the active tab's underline
+    <div className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {tabs.map((t) => (
         <button
           key={t.key}
           type="button"
           onClick={() => onChange(t.key)}
           className={cn(
-            '-mb-px border-b-2 px-3 py-2 text-sm',
+            'shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm',
             value === t.key
               ? 'border-brand-600 font-medium text-brand-700'
               : 'border-transparent text-muted hover:text-ink',
@@ -259,7 +261,7 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       className={cn(
-        'm-auto w-[calc(100%-2rem)] rounded-2xl border bg-white p-0 shadow-xl backdrop:bg-slate-900/40',
+        'm-auto w-[calc(100%-1rem)] rounded-2xl border bg-white p-0 shadow-xl backdrop:bg-slate-900/40 sm:w-[calc(100%-2rem)]',
         wide ? 'max-w-4xl' : 'max-w-lg',
       )}
     >
@@ -276,7 +278,7 @@ export function Dialog({
               ✕
             </button>
           </header>
-          <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{children}</div>
+          <div className="max-h-[75dvh] overflow-y-auto px-4 py-4 sm:px-5">{children}</div>
         </div>
       )}
     </dialog>
@@ -353,7 +355,7 @@ export function useToast() {
   const node = msg ? (
     <div
       className={cn(
-        'fixed bottom-4 right-4 z-50 rounded-lg px-4 py-2 text-sm text-white shadow-lg',
+        'fixed bottom-4 left-4 right-4 z-[60] rounded-lg px-4 py-2 text-sm text-white shadow-lg sm:left-auto sm:max-w-md',
         msg.tone === 'ok' ? 'bg-slate-900' : 'bg-red-600',
       )}
     >

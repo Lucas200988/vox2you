@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { mutate } from 'swr'
 import {
   DndContext,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -56,7 +57,12 @@ export default function KanbanPage() {
   const [lost, setLost] = useState<{ leadId: string; stageId: string } | null>(null)
   const [lostReason, setLostReason] = useState('')
   const [suggestion, setSuggestion] = useState<LostSuggestion | null>(null)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  // Mouse: the drag starts after a small move. Touch: after pressing and holding, so a swipe still
+  // scrolls the board and the columns.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  )
 
   const columns = useMemo(
     () =>
@@ -78,10 +84,9 @@ export default function KanbanPage() {
     await mutate(key)
   }
 
-  function onDragEnd(e: DragEndEvent) {
-    const leadId = String(e.active.id)
-    const stageId = e.over ? String(e.over.id) : null
-    if (!stageId || !data) return
+  /** Moves a lead to another stage; a "lost" stage asks for the reason first. */
+  function requestMove(leadId: string, stageId: string) {
+    if (!data) return
     const target = data.columns.find((c) => c.stage.id === stageId)
     const current = data.columns.find((c) => c.leads.some((l) => l.id === leadId))
     if (!target || current?.stage.id === stageId) return
@@ -100,16 +105,23 @@ export default function KanbanPage() {
     void move(leadId, stageId)
   }
 
+  function onDragEnd(e: DragEndEvent) {
+    if (e.over) requestMove(String(e.active.id), String(e.over.id))
+  }
+
+  const stages = (data?.columns ?? []).map((c) => c.stage)
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b bg-white px-4 py-2">
+      {/* phone: search on top, then responsible + export, then score + count */}
+      <div className="grid grid-cols-[1fr_auto] items-center gap-2 border-b bg-white px-3 py-2 sm:flex md:px-4">
         <Input
-          className="w-56"
+          className="col-span-2 sm:w-56"
           placeholder="Buscar lead"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <Select className="w-44" value={owner} onChange={(e) => setOwner(e.target.value)}>
+        <Select className="sm:w-44" value={owner} onChange={(e) => setOwner(e.target.value)}>
           <option value="">Todos os responsáveis</option>
           {(users?.items ?? []).map((u) => (
             <option key={u.id} value={u.id}>
@@ -117,9 +129,10 @@ export default function KanbanPage() {
             </option>
           ))}
         </Select>
-        <label className="flex items-center gap-2 text-xs text-muted">
+        <label className="order-3 flex items-center gap-2 whitespace-nowrap text-xs text-muted sm:order-none">
           Score ≥ {minScore}
           <input
+            className="min-w-0 flex-1 sm:flex-none"
             type="range"
             min={0}
             max={100}
@@ -128,12 +141,12 @@ export default function KanbanPage() {
             onChange={(e) => setMinScore(Number(e.target.value))}
           />
         </label>
-        <span className="ml-auto text-xs text-muted">
+        <span className="order-4 text-right text-xs text-muted sm:order-none sm:ml-auto">
           {columns.reduce((s, c) => s + c.leads.length, 0)} leads
         </span>
         {unitId && (
           <a
-            className="rounded-md border px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            className="rounded-md border px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50 sm:py-1"
             href={`/api/leads/export.csv?unitId=${unitId}${owner ? `&ownerId=${owner}` : ''}${minScore ? `&minScore=${minScore}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`}
             title="Baixa os leads filtrados em CSV (abre no Google Sheets / Excel)"
           >
@@ -142,7 +155,7 @@ export default function KanbanPage() {
         )}
       </div>
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-        <div className="flex flex-1 gap-3 overflow-x-auto p-4">
+        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 md:p-4">
           {columns.map((col) => (
             <Column
               key={col.stage.id}
@@ -151,7 +164,13 @@ export default function KanbanPage() {
               overdue={col.leads.filter((l) => isOverdue(l, col.stage)).length}
             >
               {col.leads.map((l) => (
-                <CardItem key={l.id} lead={l} overdue={isOverdue(l, col.stage)} />
+                <CardItem
+                  key={l.id}
+                  lead={l}
+                  overdue={isOverdue(l, col.stage)}
+                  stages={stages}
+                  onMove={(stageId) => requestMove(l.id, stageId)}
+                />
               ))}
             </Column>
           ))}
@@ -229,7 +248,8 @@ function Column({
     <div
       ref={setNodeRef}
       className={cn(
-        'flex w-64 shrink-0 flex-col rounded-xl border bg-slate-100/70',
+        // on a phone a column takes most of the screen and the next one peeks in from the side
+        'flex w-[78vw] max-w-72 shrink-0 flex-col rounded-xl border bg-slate-100/70 sm:w-64',
         isOver && 'ring-2 ring-brand-400',
       )}
     >
@@ -255,7 +275,17 @@ function Column({
   )
 }
 
-function CardItem({ lead, overdue }: { lead: KanbanLead; overdue: boolean }) {
+function CardItem({
+  lead,
+  overdue,
+  stages,
+  onMove,
+}: {
+  lead: KanbanLead
+  overdue: boolean
+  stages: Stage[]
+  onMove: (stageId: string) => void
+}) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: lead.id })
   const style = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
@@ -268,7 +298,11 @@ function CardItem({ lead, overdue }: { lead: KanbanLead; overdue: boolean }) {
       {...attributes}
       {...listeners}
       className={cn(
-        'cursor-grab rounded-lg border bg-white p-2.5 shadow-soft',
+        // "relative" keeps the card's screen-reader-only text inside the board's scroll area; without
+        // it that text counts as page width and a phone zooms the whole page out to fit it
+        'relative cursor-grab touch-manipulation rounded-lg border bg-white p-2.5 shadow-soft',
+        // pressing and holding must start the drag, not select text or open the link menu
+        'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]',
         overdue && 'border-red-300',
         isDragging && 'opacity-60',
       )}
@@ -277,7 +311,8 @@ function CardItem({ lead, overdue }: { lead: KanbanLead; overdue: boolean }) {
         <Link
           href={`/leads/${lead.id}`}
           className="truncate text-sm font-medium hover:underline"
-          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
         >
           {lead.contact.name ?? lead.contact.phone}
         </Link>
@@ -300,6 +335,24 @@ function CardItem({ lead, overdue }: { lead: KanbanLead; overdue: boolean }) {
           <span className="text-amber-600">sem dono</span>
         )}
       </div>
+      {/* Dragging across columns is awkward on a small touch screen: the same move as a list */}
+      <select
+        aria-label="Mover para outro estágio"
+        value=""
+        onChange={(e) => e.target.value && onMove(e.target.value)}
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="mt-2 block h-9 w-full rounded-md border bg-white px-2 text-xs text-slate-600 md:hidden md:pointer-coarse:block"
+      >
+        <option value="">Mover para…</option>
+        {stages
+          .filter((s) => s.id !== lead.stageId)
+          .map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+      </select>
       <span className="sr-only">{relTime(lead.stageEnteredAt)}</span>
     </div>
   )

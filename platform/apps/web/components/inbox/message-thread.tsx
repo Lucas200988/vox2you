@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { mutate } from 'swr'
 import {
+  ArrowLeft,
   Bot,
   Check,
   CheckCheck,
+  Info,
   Mic,
   Send,
   Sparkles,
@@ -20,6 +22,7 @@ import {
 import { NON_COMMERCIAL_REASONS, nonCommercialLabel } from './non-commercial'
 import { api, useApi } from '@/lib/api'
 import { cn, fmtDate } from '@/lib/utils'
+import { TOUCH_QUERY, useMedia } from '@/lib/use-media'
 import type { ConversationDetail, Message } from '@/lib/types'
 import { Badge, Button, Select, Textarea, useToast } from '@/components/ui/primitives'
 import { CopilotPanel } from './copilot-panel'
@@ -28,7 +31,17 @@ import { AuditDrawer } from './audit-drawer'
 /** Channels with a 24h customer-service window (Meta): outside it only templates (WhatsApp) or a task */
 const WINDOWED = ['whatsapp', 'instagram', 'messenger']
 
-export function MessageThread({ conversationId }: { conversationId: string }) {
+export function MessageThread({
+  conversationId,
+  onBack,
+  onShowLead,
+}: {
+  conversationId: string
+  /** Shown while the conversation list is hidden behind the conversation (phones). */
+  onBack?: () => void
+  /** Shown while the lead column is not on screen. */
+  onShowLead?: () => void
+}) {
   const { data: conv } = useApi<ConversationDetail>(`conversations/${conversationId}`)
   const { data: msgs } = useApi<{ items: Message[] }>(`conversations/${conversationId}/messages`, {
     refreshInterval: 15000,
@@ -50,6 +63,9 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
   const [audit, setAudit] = useState<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
   const toast = useToast()
+  const touch = useMedia(TOUCH_QUERY)
+  // below this width the Copilot opens over the conversation instead of beside it
+  const copilotBeside = useMedia('(min-width: 1280px)')
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
@@ -119,12 +135,22 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between border-b bg-white px-4 py-2">
-        <div className="min-w-0">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-white px-2 py-2 sm:px-4">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Voltar para as conversas"
+            className="rounded-md p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+        )}
+        <div className="min-w-[9rem] flex-1">
           <p className="truncate text-sm font-semibold">
             {conv.contact.name ?? conv.contact.phone}
           </p>
-          <p className="text-[11px] text-muted">
+          <p className="truncate text-[11px] text-muted">
             {conv.channel.name} · {conv.contact.phone}{' '}
             {conv.channel.kind === 'whatsapp' &&
               (windowOpen
@@ -132,31 +158,50 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
                 : '· janela 24h fechada')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        {/* on a phone these take a row of their own, under the name */}
+        <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
           {nonCommercial ? (
             <>
-              <Badge tone="slate">
-                <Ban className="h-3 w-3" /> Não comercial · {nonCommercialLabel(nonCommercial)}
+              <Badge tone="slate" className="min-w-0">
+                <Ban className="h-3 w-3 shrink-0" />{' '}
+                <span className="truncate">
+                  Não comercial · {nonCommercialLabel(nonCommercial)}
+                </span>
               </Badge>
-              <Button size="sm" variant="secondary" onClick={() => setNonCommercial(null)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="max-sm:flex-1"
+                onClick={() => setNonCommercial(null)}
+              >
                 <Undo2 className="h-3.5 w-3.5" /> Voltar para comercial
               </Button>
             </>
           ) : isHuman ? (
             <>
-              <Badge tone="amber">
+              <Badge tone="amber" className="max-sm:hidden">
                 <User className="h-3 w-3" /> {conv.assignee?.name ?? 'Humano'}
               </Badge>
-              <Button size="sm" variant="secondary" onClick={() => setMode('ai')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="max-sm:flex-1"
+                onClick={() => setMode('ai')}
+              >
                 <Bot className="h-3.5 w-3.5" /> Devolver para IA
               </Button>
             </>
           ) : (
             <>
-              <Badge tone="brand">
+              <Badge tone="brand" className="max-sm:hidden">
                 <Bot className="h-3 w-3" /> IA ativa
               </Badge>
-              <Button size="sm" variant="secondary" onClick={() => setMode('human')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="max-sm:flex-1"
+                onClick={() => setMode('human')}
+              >
                 <User className="h-3.5 w-3.5" /> Assumir conversa
               </Button>
             </>
@@ -166,7 +211,7 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
               value=""
               title="Tirar do comercial: a IA para de responder e o contato sai do funil"
               onChange={(e) => e.target.value && void setNonCommercial(e.target.value)}
-              className="h-8 rounded-md border bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"
+              className="h-8 min-w-0 rounded-md border bg-white px-2 text-xs text-slate-600 hover:bg-slate-50 max-sm:flex-1"
             >
               <option value="">Não comercial…</option>
               {NON_COMMERCIAL_REASONS.map((r) => (
@@ -176,6 +221,8 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
               ))}
             </select>
           )}
+        </div>
+        <div className="flex items-center gap-1">
           <Button
             size="sm"
             variant={copilotOpen ? 'subtle' : 'ghost'}
@@ -184,6 +231,17 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
           >
             <Sparkles className="h-3.5 w-3.5" /> Copilot
           </Button>
+          {onShowLead && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="xl:hidden"
+              onClick={onShowLead}
+              title="Dados do lead: estágio, fatos, responsável e tarefas"
+            >
+              <Info className="h-3.5 w-3.5" /> Lead
+            </Button>
+          )}
         </div>
       </header>
       {conv.handoffReason && isHuman && (
@@ -194,7 +252,7 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
       )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex-1 space-y-2 overflow-y-auto px-4 py-4 scroll-thin">
+          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-4 scroll-thin sm:px-4">
             {(msgs?.items ?? []).map((m) => (
               <Bubble
                 key={m.id}
@@ -262,12 +320,16 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
                   onChange={(e) => setText(e.target.value)}
                   disabled={!isHuman}
                   placeholder={
-                    isHuman
-                      ? 'Escreva sua mensagem… (Enter envia, Shift+Enter quebra linha)'
-                      : 'Assuma a conversa para escrever'
+                    !isHuman
+                      ? 'Assuma a conversa para escrever'
+                      : touch
+                        ? 'Escreva sua mensagem…'
+                        : 'Escreva sua mensagem… (Enter envia, Shift+Enter quebra linha)'
                   }
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    // an on-screen keyboard has no Shift+Enter: there Enter breaks the line and the
+                    // button sends
+                    if (e.key === 'Enter' && !e.shiftKey && !touch) {
                       e.preventDefault()
                       void send()
                     }
@@ -283,7 +345,11 @@ export function MessageThread({ conversationId }: { conversationId: string }) {
         {copilotOpen && (
           <CopilotPanel
             conversationId={conversationId}
-            onUseDraft={(t) => setText(t)}
+            onUseDraft={(t) => {
+              setText(t)
+              // over the conversation it would hide the draft it has just filled in
+              if (!copilotBeside) setCopilotOpen(false)
+            }}
             onClose={() => setCopilotOpen(false)}
           />
         )}
@@ -323,7 +389,7 @@ function Bubble({
     <div className={cn('flex', out ? 'justify-end' : 'justify-start')}>
       <div
         className={cn(
-          'max-w-[72%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
+          'max-w-[86%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[72%]',
           out
             ? m.authorType === 'agent'
               ? 'bg-brand-600 text-white'
