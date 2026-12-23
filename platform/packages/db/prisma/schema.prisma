@@ -851,6 +851,8 @@ model Offer {
   productId        String    @map("product_id") @db.Uuid
   unitId           String?   @map("unit_id") @db.Uuid // null = applies to all units of the tenant
   name             String
+  /// Price table: standard (full price) | referral (traded for referrals) | last_resort (last price)
+  tier             String    @default("standard")
   listPrice        Decimal   @map("list_price") @db.Decimal(12, 2)
   promoPrice       Decimal?  @map("promo_price") @db.Decimal(12, 2)
   currency         String    @default("BRL")

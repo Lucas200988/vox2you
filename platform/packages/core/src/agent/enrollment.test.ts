@@ -14,6 +14,7 @@ type Offer = AgentCatalogProduct['offers'][number]
 const offer = (over: Partial<Offer>): Offer => ({
   id: 'o',
   name: 'Regular',
+  tier: 'standard',
   listPrice: 4000,
   promoPrice: null,
   installmentsMax: 12,
@@ -143,6 +144,39 @@ describe('resolveEnrollment', () => {
     expect(
       resolveEnrollment(catalog, { productSlug: 'master', offerName: 'boleto' }),
     ).toMatchObject({ ok: false, code: 'ambiguous_offer' })
+  })
+  it('goes by the price table the customer last heard when no offer is named', () => {
+    const tiered: AgentCatalog = [
+      product({
+        offers: [
+          offer({ id: 't1', name: 'Tabela cheia', listPrice: 9000 }),
+          offer({
+            id: 't2',
+            name: 'Subsídio 1',
+            tier: 'referral',
+            listPrice: 7000,
+            paymentUrl: 'https://pay.example.com/academy-s1',
+          }),
+        ],
+      }),
+    ]
+    const heard = resolveEnrollment(tiered, { productSlug: 'academy' }, () => 'referral')
+    expect(heard.ok && heard.amount).toBe(7000)
+    expect(heard.ok && heard.url).toBe('https://pay.example.com/academy-s1')
+    const full = resolveEnrollment(tiered, { productSlug: 'academy' }, () => 'standard')
+    expect(full.ok && full.amount).toBe(9000)
+    // the offer the agent names still wins
+    const named = resolveEnrollment(
+      tiered,
+      { productSlug: 'academy', offerName: 'tabela cheia' },
+      () => 'referral',
+    )
+    expect(named.ok && named.amount).toBe(9000)
+    // without the table, two offers stay a question
+    expect(resolveEnrollment(tiered, { productSlug: 'academy' })).toMatchObject({
+      ok: false,
+      code: 'ambiguous_offer',
+    })
   })
   it('reports what is missing instead of inventing it', () => {
     expect(resolveEnrollment(catalog, { productSlug: 'kids' })).toMatchObject({

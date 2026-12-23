@@ -66,6 +66,7 @@ const catalog: AgentCatalog = [
       {
         id: 'o',
         name: 'Regular',
+        tier: 'standard',
         listPrice: 3990,
         promoPrice: null,
         installmentsMax: 12,

@@ -113,6 +113,11 @@ export function runGuardrails(input: GuardrailInput): ValidationResult {
       allowedAmounts.add(o.listPrice)
       if (o.promoPrice !== null) allowedAmounts.add(o.promoPrice)
       if (o.installmentValue !== null) allowedAmounts.add(o.installmentValue)
+      // the offer's conditions are text the agent may quote, amounts included
+      for (const mention of extractMoneyMentions(o.conditions ?? '')) {
+        const amount = parseBrlAmount(mention)
+        if (amount !== null) allowedAmounts.add(amount)
+      }
     }
   }
   const knowledgeText = input.knowledge.map((k) => k.content).join('\n')

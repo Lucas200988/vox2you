@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import type { Prisma } from '@vox/db'
-import { AutomationEngine, FollowUpService, LeadService, NotificationService, loadFollowUpPolicy, notificationForEvent, systemContext, type AutomationAction, type DomainEventJob, createTask } from '@vox/core'
+import { AutomationEngine, FollowUpService, HandBackResumer, LeadService, NotificationService, loadFollowUpPolicy, notificationForEvent, systemContext, type AutomationAction, type DomainEventJob, createTask } from '@vox/core'
 import { sha256 } from '@vox/shared'
 import type { WorkerContext } from '../main.js'
 
@@ -69,6 +69,16 @@ export async function processDomainEvent(ctx: WorkerContext, job: DomainEventJob
       await ctx.db.conversionEvent.update({ where: { id: row.id }, data: { status: res.accepted ? 'sent' : 'failed', sentAt: new Date() } })
     } catch (err) {
       await ctx.db.conversionEvent.update({ where: { id: row.id }, data: { status: 'failed', error: (err as Error).message } })
+    }
+  }
+
+  // Handed back to the agent: it answers what the customer wrote while a person had the conversation
+  if (event.type === 'handoff.resumed' && event.aggregateType === 'conversation') {
+    try {
+      const resumed = await new HandBackResumer(ctx.deps, ctx.realtime).resume(event.aggregateId)
+      results['resume'] = resumed.resumed ? { decision: resumed.run.decision } : { skipped: resumed.reason }
+    } catch (err) {
+      ctx.logger.error({ err, eventId: event.id }, 'hand-back resume failed')
     }
   }
 
