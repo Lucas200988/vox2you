@@ -15,6 +15,7 @@ import type { AgentCatalog } from '../catalog/product-service.js'
 import type { SearchHit } from '../knowledge/search-service.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import type { TraceHandle } from '../providers/trace.js'
+import type { BudgetHistory } from './budget.js'
 
 export interface AgentDeps {
   db: Db
@@ -81,6 +82,8 @@ export interface MemorySnapshot {
     authorType: string
     text: string
     createdAt: Date
+    /** The agent's message telling the customer a consultant takes over (its run ended in a hand-off) */
+    handoff?: boolean
   }>
   facts: Array<{ id: string; key: string; value: string; source: string; confidence: number }>
   inboundCount: number
@@ -93,6 +96,8 @@ export interface MemorySnapshot {
   objectionAttempts: number
   /** Earlier price questions: the first is a question, a repeat counts as an objection */
   priceAsks: number
+  /** Closer: whether the agent already asked how much the customer plans to invest, and offered what fits */
+  budget?: BudgetHistory
   optedOut: boolean
 }
 
