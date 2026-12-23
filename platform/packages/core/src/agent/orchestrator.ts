@@ -906,9 +906,12 @@ export class AgentOrchestrator {
     ctx.validation = g
     if (g.ok) {
       if (g.rewrittenReply) ctx.finalReply = g.rewrittenReply
-      // knowledge grounding: informational answers with no retrieval support lower confidence
-      if (ctx.classification?.needsKnowledge && ctx.knowledge.length === 0)
-        ctx.confidence = Math.min(ctx.confidence, 0.5)
+      ctx.confidence = groundedConfidence({
+        confidence: ctx.confidence,
+        needsKnowledge: ctx.classification?.needsKnowledge ?? false,
+        knowledgeHits: ctx.knowledge.length,
+        answeringAgentQuestion: answersAgentQuestion(ctx.memory.recent),
+      })
       if (
         ctx.confidence < ctx.settings.minConfidence &&
         ctx.classification &&
@@ -2150,6 +2153,24 @@ export function answersAgentQuestion(recent: AgentContext['memory']['recent']): 
     after.length <= 2 &&
     after.every((m) => m.direction === 'inbound' && m.text.trim().split(/\s+/).length <= 12)
   )
+}
+
+/**
+ * Knowledge grounding: an informational answer with no retrieval support has its confidence capped
+ * at 0.5, below the default hand-off threshold, so a consultant takes it. A short answer to the
+ * question the agent just asked ("1 a 1", "no trabalho") finds nothing in the knowledge base and
+ * needs nothing from it: the cap does not apply, or the agent would hand off mid-discovery.
+ */
+export function groundedConfidence(input: {
+  confidence: number
+  needsKnowledge: boolean
+  knowledgeHits: number
+  answeringAgentQuestion: boolean
+}): number {
+  const ungrounded = input.needsKnowledge && input.knowledgeHits === 0
+  return ungrounded && !input.answeringAgentQuestion
+    ? Math.min(input.confidence, 0.5)
+    : input.confidence
 }
 
 export function sdrModeRules(visitLabel: string): string {
