@@ -53,6 +53,8 @@ export async function setupTestEnv(): Promise<TestEnv> {
     unitSlug: 'test-unit',
     channelExternalId: TEST_PHONE_NUMBER_ID,
   })
+  // one message per reply, as the scenarios count them; setHumanPacing turns the real delivery on
+  await writeHumanPacing(db, seed.unitId, false)
   const ingestion = new KnowledgeIngestionService(db, providers, logger)
   for (const id of seed.knowledgeDocumentIds) {
     const doc = await db.knowledgeDocument.findUnique({
@@ -106,6 +108,29 @@ export async function setSalesMode(env: TestEnv, mode: 'sdr' | 'closer'): Promis
     update: { extra },
     create: { unitId, extra },
   })
+}
+
+async function writeHumanPacing(db: Db, unitId: string, on: boolean): Promise<void> {
+  const rows = await db.agentSettings.findMany({
+    where: { unitId },
+    select: { profile: true, extra: true },
+  })
+  for (const row of rows) {
+    const extra = { ...((row.extra as Record<string, unknown> | null) ?? {}), humanPacing: on }
+    await db.agentSettings.update({
+      where: { unitId_profile: { unitId, profile: row.profile } },
+      data: { extra },
+    })
+  }
+  if (!rows.length) await db.agentSettings.create({ data: { unitId, extra: { humanPacing: on } } })
+}
+
+/**
+ * "Ritmo de gente": a reply goes out in two short messages, with a longer "typing…". Off in the
+ * test environment (setupTestEnv); a test that turns it on turns it off again when it ends.
+ */
+export async function setHumanPacing(env: TestEnv, on: boolean): Promise<void> {
+  await writeHumanPacing(env.db, env.seed.unitId, on)
 }
 
 export function randomPhone(): string {

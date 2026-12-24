@@ -67,6 +67,11 @@ export interface ResolvedAgentSettings {
   imageUnderstanding: boolean
   /** Occasional emoji reaction on the customer's message. extra.reactions, default on */
   reactions: boolean
+  /**
+   * Replies delivered the way a person writes: "typing…" for as long as the text takes, a reply in
+   * two short messages, a reaction on the first message. extra.humanPacing, default on
+   */
+  humanPacing: boolean
 }
 
 export const DEFAULT_VOICE = 'marin'
@@ -100,6 +105,7 @@ export async function loadAgentSettings(
       voiceName?: string
       imageUnderstanding?: boolean
       reactions?: boolean
+      humanPacing?: boolean
     } | null) ?? {}
   return {
     unitId,
@@ -126,6 +132,7 @@ export async function loadAgentSettings(
     voiceName: extra.voiceName?.trim() || DEFAULT_VOICE,
     imageUnderstanding: extra.imageUnderstanding !== false,
     reactions: extra.reactions !== false,
+    humanPacing: extra.humanPacing !== false,
   }
 }
 

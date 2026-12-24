@@ -73,6 +73,49 @@ export function nextAllowedTime(date: Date, timezone: string, start: string, end
   return candidate.toUTC().toJSDate()
 }
 
+/**
+ * The moment `minutes` of business time have passed since `from`: only the time inside `rules`
+ * counts ("one business hour" after 17:30 ends the next morning). Without rules every minute
+ * counts; with rules that never open in two weeks, the plain sum is returned.
+ */
+export function addBusinessMinutes(
+  from: Date,
+  minutes: number,
+  timezone: string,
+  rules: BusinessHoursRule[],
+): Date {
+  const plain = new Date(from.getTime() + Math.max(0, minutes) * 60000)
+  if (!rules.length || minutes <= 0) return plain
+  let remaining = minutes
+  let day = toZoned(from, timezone).startOf('day')
+  // minutes into the first day; every later day starts at 00:00
+  let cursor = toZoned(from, timezone).diff(day, 'minutes').minutes
+  for (let i = 0; i < 15; i++) {
+    const windows = rules
+      .filter((r) => r.weekday === day.weekday)
+      .map((r) => ({ start: toMinutes(r.start), end: toMinutes(r.end) }))
+      .filter((w) => w.end > w.start)
+      .sort((a, b) => a.start - b.start)
+    for (const w of windows) {
+      if (cursor >= w.end) continue
+      const begin = Math.max(cursor, w.start)
+      if (w.end - begin >= remaining) {
+        const total = begin + remaining
+        return day
+          .set({ hour: Math.floor(total / 60), minute: Math.floor(total % 60) })
+          .plus({ seconds: Math.round((total % 1) * 60) })
+          .toUTC()
+          .toJSDate()
+      }
+      remaining -= w.end - begin
+      cursor = w.end
+    }
+    day = day.plus({ days: 1 })
+    cursor = 0
+  }
+  return plain
+}
+
 export function intervalsOverlap(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
   const a = Interval.fromDateTimes(DateTime.fromJSDate(aStart), DateTime.fromJSDate(aEnd))
   const b = Interval.fromDateTimes(DateTime.fromJSDate(bStart), DateTime.fromJSDate(bEnd))

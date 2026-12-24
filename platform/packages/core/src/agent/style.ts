@@ -59,6 +59,8 @@ export function styleHint(input: {
   /** Configured maximum */
   max: number
   closer: boolean
+  /** The reply goes out as two messages when it has two parts */
+  twoMessages?: boolean
 }): string {
   const parts = [
     `ESTILO WHATSAPP (obrigatório): escreva como uma pessoa digitando no WhatsApp, não como um texto pronto. De 1 a 3 frases curtas, até ${input.target} caracteres. Uma ideia por mensagem: responda o que a pessoa disse e faça a próxima pergunta. Não recapitule o que ela acabou de contar, não explique o que não foi perguntado e não junte acolhimento, explicação, convite e pergunta na mesma mensagem. A maioria das mensagens começa direto no assunto, sem frase de abertura ("Que bom!", "Entendi!", "Que legal!"): a alegria aparece nas palavras que você escolhe, não em uma abertura repetida.`,
@@ -66,6 +68,10 @@ export function styleHint(input: {
   if (input.closer && input.max > input.target)
     parts.push(
       `Só a mensagem em que você apresenta o curso com o investimento pode ser maior, até ${input.max} caracteres, em parágrafos curtos e sem abertura comemorativa.`,
+    )
+  if (input.twoMessages)
+    parts.push(
+      'Quando a resposta tiver duas partes (o que você responde e a pergunta que vem depois), separe as duas com uma linha em branco: cada parte chega como uma mensagem, como quem digita, envia e continua. Nunca mais de duas partes, e nenhuma linha em branco em uma resposta de uma frase só.',
     )
   const openers = recentOpeners(input.recent)
   if (openers.length)

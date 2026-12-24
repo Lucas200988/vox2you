@@ -238,6 +238,8 @@ export const AgentSettingsInputSchema = z.object({
   imageUnderstanding: z.boolean().optional(),
   /** Let the agent react with an emoji to the customer's message, now and then */
   reactions: z.boolean().optional(),
+  /** Deliver replies the way a person writes: longer "typing…", two short messages, a reaction on the first message */
+  humanPacing: z.boolean().optional(),
 })
 
 /** Key of an agent inside a unit ("default" = the main one). Lowercase letters, digits and dashes. */

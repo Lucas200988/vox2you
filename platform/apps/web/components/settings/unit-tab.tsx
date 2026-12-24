@@ -5,6 +5,7 @@ import { mutate } from 'swr'
 import { api, useApi } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { Button, Card, Field, Input, Select, useToast } from '@/components/ui/primitives'
+import { UnitMedia } from '@/components/settings/unit-media'
 
 interface Unit {
   id: string
@@ -142,6 +143,7 @@ export function UnitTab() {
           </Button>
         </div>
       </Card>
+      <UnitMedia unitId={unit.id} />
       {toast.node}
     </div>
   )

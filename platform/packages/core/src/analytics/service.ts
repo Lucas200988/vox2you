@@ -45,6 +45,7 @@ export class AnalyticsService {
       abandonment,
       followUpReplies,
       lostReasons,
+      firstReplies,
     ] = await Promise.all([
       this.db.lead.count({ where: leadWhere }),
       this.db.lead.count({ where: { ...leadWhere, qualifiedAt: { not: null } } }),
@@ -192,6 +193,30 @@ export class AnalyticsService {
         FROM leads l LEFT JOIN lost_reasons lr ON lr.id = l.lost_reason_id
         WHERE l.tenant_id = ${tenantId}::uuid AND l.lost_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND l.unit_id = ${range.unitId}::uuid` : sql``}
         GROUP BY lr.name ORDER BY count DESC LIMIT 10`),
+      // Did the customer write again after our first reply? Conversations the customer opened,
+      // split by whether the contact came from an ad. A reply sent less than an hour ago is left
+      // out: the answer may still be coming.
+      this.db.$queryRaw<
+        Array<{ total: number; answered: number; ad_total: number; ad_answered: number }>
+      >(sql`
+        WITH opened AS (
+          SELECT cv.id, cv.contact_id,
+                 (SELECT MIN(o.created_at) FROM messages o WHERE o.conversation_id = cv.id AND o.direction = 'outbound') AS replied_at
+          FROM conversations cv LEFT JOIN leads l ON l.id = cv.lead_id
+          WHERE cv.tenant_id = ${tenantId}::uuid AND cv.created_at BETWEEN ${range.from} AND ${range.to} ${range.unitId ? sql`AND cv.unit_id = ${range.unitId}::uuid` : sql``}
+            AND (l.id IS NULL OR l.status <> 'archived')
+            AND (SELECT m.direction FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at ASC LIMIT 1) = 'inbound'
+        ), replied AS (
+          SELECT o.id,
+                 EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = o.id AND m.direction = 'inbound' AND m.created_at > o.replied_at) AS answered,
+                 EXISTS (SELECT 1 FROM attributions a WHERE a.contact_id = o.contact_id AND a.referral_type = 'click_to_whatsapp') AS from_ad
+          FROM opened o WHERE o.replied_at IS NOT NULL AND o.replied_at < NOW() - INTERVAL '1 hour'
+        )
+        SELECT COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE answered)::int AS answered,
+               COUNT(*) FILTER (WHERE from_ad)::int AS ad_total,
+               COUNT(*) FILTER (WHERE from_ad AND answered)::int AS ad_answered
+        FROM replied`),
     ])
 
     const overdueSla = await this.db.$queryRaw<Array<{ count: number }>>(sql`
@@ -204,6 +229,12 @@ export class AnalyticsService {
     })
     const conv = convStats[0]
     const ai = aiStats[0]
+    const first = firstReplies[0] ?? { total: 0, answered: 0, ad_total: 0, ad_answered: 0 }
+    const answerRate = (answered: number, total: number) => ({
+      total,
+      answered,
+      rate: total ? answered / total : null,
+    })
     const insights = buildInsights({
       leads,
       won,
@@ -265,6 +296,12 @@ export class AnalyticsService {
         followUpReplyRate: followUpReplies[0]?.sent
           ? followUpReplies[0].replied / followUpReplies[0].sent
           : null,
+        // how many people wrote again after the first reply they got: all, from an ad, the rest
+        firstReply: {
+          ...answerRate(first.answered, first.total),
+          ad: answerRate(first.ad_answered, first.ad_total),
+          organic: answerRate(first.answered - first.ad_answered, first.total - first.ad_total),
+        },
         optOuts,
         medianHoursToQualify: funnelTimes[0]?.median_hours_to_qualify ?? null,
         medianHoursToVisit: funnelTimes[0]?.median_hours_to_visit ?? null,

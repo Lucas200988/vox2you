@@ -14,6 +14,10 @@ export interface HumanSendInput {
   templateName?: string
   templateLanguage?: string
   templateVariables?: string[]
+  /** A message of this conversation to answer: the customer sees it quoted above the text */
+  replyToMessageId?: string
+  /** How long "digitando…" shows before the text, where the channel has it */
+  typingMs?: number
 }
 
 export interface HumanMediaInput {
@@ -25,6 +29,8 @@ export interface HumanMediaInput {
   /** Recorded in the CRM: goes out as a voice note, not as an audio file */
   voice?: boolean
   durationSec?: number
+  /** Kept on the message (for example which photo of the unit's library this was) */
+  payload?: Record<string, unknown>
 }
 
 type OpenConversation = Awaited<ReturnType<ConversationService['get']>>
@@ -59,13 +65,16 @@ export class OutboundService {
       input.templateLanguage = tpl.language
     }
 
-    const { message } = await this.db.$transaction((tx) => this.conversations.appendMessage(tx, ctx, conversationId, { direction: 'outbound', type: isTemplate ? 'template' : 'text', authorType, authorUserId: authorType === 'user' ? ctx.userId : undefined, text: isTemplate ? templateBody : input.text!.trim(), templateName: input.templateName ?? null, status: 'queued' }))
+    // only a message of this same conversation can be quoted, and only one the channel knows
+    const quoted = !isTemplate && input.replyToMessageId ? await this.db.message.findFirst({ where: { id: input.replyToMessageId, conversationId, providerMessageId: { not: null } }, select: { id: true, providerMessageId: true, text: true } }) : null
+
+    const { message } = await this.db.$transaction((tx) => this.conversations.appendMessage(tx, ctx, conversationId, { direction: 'outbound', type: isTemplate ? 'template' : 'text', authorType, authorUserId: authorType === 'user' ? ctx.userId : undefined, text: isTemplate ? templateBody : input.text!.trim(), templateName: input.templateName ?? null, replyToMessageId: quoted?.id ?? null, status: 'queued' }))
     await this.realtime?.publish({ type: 'message.new', tenantId: ctx.tenantId, unitId: conversation.unitId, conversationId, leadId: conversation.leadId ?? undefined, payload: { messageId: message.id, direction: 'outbound', preview: message.text }, at: new Date().toISOString() })
 
     return this.deliver(ctx, conversation, message.id, (messaging, to) =>
       isTemplate
         ? messaging.sendTemplate({ to, templateName: input.templateName!, language: input.templateLanguage ?? 'pt_BR', bodyVariables: input.templateVariables })
-        : messaging.sendText({ to, text: input.text!.trim() }),
+        : messaging.sendText({ to, text: input.text!.trim(), ...(quoted?.providerMessageId ? { replyToProviderMessageId: quoted.providerMessageId, ...(quoted.text ? { replyToText: quoted.text } : {}) } : {}), ...(input.typingMs ? { typingMs: input.typingMs } : {}) }),
     )
   }
 
@@ -90,7 +99,7 @@ export class OutboundService {
 
     const storageKey = `media/${ctx.tenantId}/${randomUUID()}.${fileExtension(fileName, mimeType)}`
     await this.providers.storage.put(storageKey, buffer, mimeType)
-    const { message } = await this.db.$transaction((tx) => this.conversations.appendMessage(tx, ctx, conversationId, { direction: 'outbound', type: kind, authorType, authorUserId: authorType === 'user' ? ctx.userId : undefined, text: caption ?? null, status: 'queued', payload: voice ? { voice: true } : {}, attachments: [{ kind, storageKey, mimeType, sizeBytes: buffer.length, fileName: voice ? undefined : fileName, caption, durationSec }] }))
+    const { message } = await this.db.$transaction((tx) => this.conversations.appendMessage(tx, ctx, conversationId, { direction: 'outbound', type: kind, authorType, authorUserId: authorType === 'user' ? ctx.userId : undefined, text: caption ?? null, status: 'queued', payload: { ...(input.payload ?? {}), ...(voice ? { voice: true } : {}) }, attachments: [{ kind, storageKey, mimeType, sizeBytes: buffer.length, fileName: voice ? undefined : fileName, caption, durationSec }] }))
     await this.realtime?.publish({ type: 'message.new', tenantId: ctx.tenantId, unitId: conversation.unitId, conversationId, leadId: conversation.leadId ?? undefined, payload: { messageId: message.id, direction: 'outbound', preview: message.text }, at: new Date().toISOString() })
 
     const sent = await this.deliver(ctx, conversation, message.id, (messaging, to) =>

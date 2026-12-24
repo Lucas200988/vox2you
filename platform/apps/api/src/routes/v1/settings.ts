@@ -11,14 +11,20 @@ import {
 import { checkIntegration } from '@vox/providers'
 import {
   DEFAULT_SCORING_WEIGHTS,
+  MAX_UNIT_MEDIA,
   NotFoundError,
+  UnitMediaService,
   ValidationError,
   agentProfileKey,
+  byteRange,
+  contentDisposition,
   hashPassword,
   integrationKind,
   listUnitAgents,
   loadAgentSettings,
   loadFollowUpPolicy,
+  servedAs,
+  type UnitMediaItem,
 } from '@vox/core'
 
 const UnitQuery = z.object({ unitId: z.string().uuid() })
@@ -94,6 +100,123 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         data.longitude = coords?.longitude ?? null
       }
       return db.unit.update({ where: { id }, data })
+    },
+  )
+
+  // Real photos and videos of the unit: the agent sends one in its last follow-up, in place of
+  // asking again whether the person is still interested.
+  const unitMedia = new UnitMediaService(db, app.ctx.providers.storage)
+  const UnitParams = z.object({ id: z.string().uuid() })
+  const MediaParams = UnitParams.extend({ mediaId: z.string().uuid() })
+  /** What the CRM lists about each file */
+  const mediaView = (m: UnitMediaItem) => ({
+    id: m.id,
+    kind: m.kind,
+    mimeType: m.mimeType,
+    fileName: m.fileName,
+    sizeBytes: m.sizeBytes,
+    description: m.description,
+    createdAt: m.createdAt,
+  })
+
+  app.get(
+    '/units/:id/media',
+    { schema: { tags: ['settings'], params: UnitParams }, preHandler: app.requireAuth() },
+    async (req) => {
+      const { id } = req.params as z.infer<typeof UnitParams>
+      const items = await unitMedia.list(req.auth!.tenantId, id)
+      return { items: items.map(mediaView), max: MAX_UNIT_MEDIA }
+    },
+  )
+
+  // The optional "description" field comes before the file in the form.
+  app.post(
+    '/units/:id/media',
+    {
+      schema: { tags: ['settings'], params: UnitParams, consumes: ['multipart/form-data'] },
+      preHandler: app.requireAuth('settings:write'),
+    },
+    async (req) => {
+      const { id } = req.params as z.infer<typeof UnitParams>
+      const file = await req.file()
+      if (!file) return app.httpErrors.badRequest('file is required')
+      const buffer = await file.toBuffer().catch((err: { code?: string }) => {
+        if (err.code === 'FST_REQ_FILE_TOO_LARGE')
+          throw new ValidationError('Arquivo acima de 16 MB: o WhatsApp não aceita')
+        throw err
+      })
+      const part = file.fields['description']
+      const field = (Array.isArray(part) ? part[0] : part) as { value?: unknown } | undefined
+      const item = await unitMedia.add(req.auth!.tenantId, id, {
+        buffer,
+        mimeType: file.mimetype,
+        fileName: file.filename,
+        description: typeof field?.value === 'string' ? field.value : null,
+        createdBy: req.auth!.userId ?? null,
+      })
+      await db.auditLog.create({
+        data: {
+          tenantId: req.auth!.tenantId,
+          userId: req.auth!.userId ?? null,
+          actor: req.auth!.actor,
+          action: 'unit_media.add',
+          entityType: 'unit',
+          entityId: id,
+          after: { mediaId: item.id, kind: item.kind, fileName: item.fileName },
+        },
+      })
+      return { item: mediaView(item) }
+    },
+  )
+
+  app.delete(
+    '/units/:id/media/:mediaId',
+    {
+      schema: { tags: ['settings'], params: MediaParams },
+      preHandler: app.requireAuth('settings:write'),
+    },
+    async (req) => {
+      const { id, mediaId } = req.params as z.infer<typeof MediaParams>
+      await unitMedia.remove(req.auth!.tenantId, id, mediaId)
+      await db.auditLog.create({
+        data: {
+          tenantId: req.auth!.tenantId,
+          userId: req.auth!.userId ?? null,
+          actor: req.auth!.actor,
+          action: 'unit_media.remove',
+          entityType: 'unit',
+          entityId: id,
+          before: { mediaId },
+        },
+      })
+      return { ok: true }
+    },
+  )
+
+  // The file itself, for the CRM to show. Served as a file, never as a page of ours.
+  app.get(
+    '/units/:id/media/:mediaId/file',
+    { schema: { tags: ['settings'], params: MediaParams }, preHandler: app.requireAuth() },
+    async (req, reply) => {
+      const { id, mediaId } = req.params as z.infer<typeof MediaParams>
+      const { item, buffer } = await unitMedia.read(req.auth!.tenantId, id, mediaId)
+      const size = buffer.length
+      const served = servedAs(item.mimeType)
+      reply
+        .header('content-type', served.contentType)
+        .header('content-disposition', contentDisposition(served.inline, item.fileName))
+        .header('content-security-policy', 'sandbox')
+        .header('cache-control', 'private, max-age=86400')
+        .header('accept-ranges', 'bytes')
+      const range = byteRange(req.headers.range, size)
+      if (range === 'unsatisfiable')
+        return reply.code(416).header('content-range', `bytes */${size}`).send()
+      if (range)
+        return reply
+          .code(206)
+          .header('content-range', `bytes ${range.start}-${range.end}/${size}`)
+          .send(buffer.subarray(range.start, range.end + 1))
+      return reply.send(buffer)
     },
   )
 
@@ -210,6 +333,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
               ? { imageUnderstanding: mainExtra['imageUnderstanding'] }
               : {}),
             ...(mainExtra['reactions'] !== undefined ? { reactions: mainExtra['reactions'] } : {}),
+            ...(mainExtra['humanPacing'] !== undefined
+              ? { humanPacing: mainExtra['humanPacing'] }
+              : {}),
             voiceReplies: false,
           } as Prisma.InputJsonValue,
         },
@@ -249,6 +375,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         voiceName,
         imageUnderstanding,
         reactions,
+        humanPacing,
         ...columns
       } = body
       // salesMode / visitLabel / visitInstructions live in the `extra` JSON column; merge so other extra keys survive
@@ -268,6 +395,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         ...(voiceName !== undefined ? { voiceName } : {}),
         ...(imageUnderstanding !== undefined ? { imageUnderstanding } : {}),
         ...(reactions !== undefined ? { reactions } : {}),
+        ...(humanPacing !== undefined ? { humanPacing } : {}),
       } as Prisma.InputJsonValue
       const data = {
         ...columns,

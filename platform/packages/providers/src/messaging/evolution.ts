@@ -231,6 +231,9 @@ export class EvolutionGateway {
 /** Last send per instance, shared by every provider object of this process (throttle). */
 const lastSendAt = new Map<string, number>()
 
+/** Longest "typing…" before a text: the send request stays open for as long as it shows */
+const MAX_TYPING_MS = 20000
+
 export class EvolutionProvider implements MessagingProvider {
   readonly name = 'evolution'
   readonly gateway: EvolutionGateway
@@ -253,13 +256,35 @@ export class EvolutionProvider implements MessagingProvider {
 
   async sendText(msg: OutboundText): Promise<SendResult> {
     const text = msg.text
-    const delay = this.cfg.typing === false ? undefined : Math.min(4000, 800 + text.length * 25)
-    return this.send('/message/sendText', {
+    // "typing…" for as long as the caller asks (the agent's replies), a short default otherwise
+    const delay =
+      this.cfg.typing === false
+        ? undefined
+        : Math.round(
+            Math.min(MAX_TYPING_MS, msg.typingMs ?? Math.min(4000, 800 + text.length * 25)),
+          )
+    // A reply that quotes one of the customer's messages. The gateway finds the quoted message in
+    // its own store by id; given the text, it shows the quote even when that message is not there.
+    const quoted = msg.replyToProviderMessageId
+      ? {
+          key: { id: msg.replyToProviderMessageId, remoteJid: toJid(msg.to), fromMe: false },
+          ...(msg.replyToText ? { message: { conversation: msg.replyToText } } : {}),
+        }
+      : null
+    const body = {
       number: toNumber(msg.to),
       text,
       linkPreview: msg.previewUrl ?? false,
-      ...(delay ? { delay } : {}),
-    })
+      ...(delay && delay > 0 ? { delay } : {}),
+    }
+    if (!quoted) return this.send('/message/sendText', body)
+    try {
+      return await this.send('/message/sendText', { ...body, quoted })
+    } catch (err) {
+      // a quote the gateway refuses must not cost the message: the text goes without it
+      if (!isBadRequest(err)) throw err
+      return this.send('/message/sendText', body)
+    }
   }
 
   /** The gateway takes the file itself as plain base64 (no "data:" prefix) or a public URL. */

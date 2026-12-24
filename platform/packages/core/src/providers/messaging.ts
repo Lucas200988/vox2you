@@ -66,7 +66,12 @@ export interface OutboundText {
   to: string // wa_id / E.164 digits
   text: string
   previewUrl?: boolean
+  /** Sends the text as a reply that quotes this message of the conversation */
   replyToProviderMessageId?: string
+  /** What the quoted message says, for a provider that shows the quote from the text it is given */
+  replyToText?: string
+  /** How long "typing…" shows before the text arrives, where the provider can show it */
+  typingMs?: number
 }
 
 export interface OutboundLocation {

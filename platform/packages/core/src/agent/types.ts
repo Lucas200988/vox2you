@@ -16,6 +16,7 @@ import type { SearchHit } from '../knowledge/search-service.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import type { TraceHandle } from '../providers/trace.js'
 import type { BudgetHistory } from './budget.js'
+import type { AdContext } from './opening.js'
 import type { TierAccess } from './price-tiers.js'
 
 export interface AgentDeps {
@@ -159,6 +160,10 @@ export interface AgentContext {
   objection?: { attempt: number; limit: number } | null
   /** The customer message that triggered this run (loaded once; null for playground/follow-ups) */
   inbound?: { type: string; providerMessageId: string | null } | null
+  /** The reaction on the customer's first message already went out: no second one in this run */
+  reacted?: boolean
+  /** The ad the customer came from, when there was one (agent/opening.ts) */
+  ad?: AdContext | null
   actions: AgentAction[]
   decision: 'reply' | 'handoff' | 'silent' | 'template_required' | 'blocked'
   decisionReason: string | null

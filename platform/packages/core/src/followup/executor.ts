@@ -1,20 +1,29 @@
 import { z } from 'zod'
-import { WHATSAPP_SESSION_WINDOW_HOURS } from '@vox/shared'
+import { WHATSAPP_SESSION_WINDOW_HOURS, formatInZone } from '@vox/shared'
 import { FollowUpService, loadFollowUpPolicy } from './service.js'
 import {
+  CALL_TASK_SCENARIO,
   CLOSING_AFTER_HOURS,
   CLOSING_GOAL,
   CLOSING_SCENARIO,
+  FIRST_CONTACT_SCENARIO,
   HANDOVER_SCENARIO,
   TOUCHES_PER_SILENCE,
   followUpDirectives,
   isInWindowScenario,
+  pickVisitSlots,
+  wroteLastNight,
 } from './planner.js'
 import { pickOwner } from '../crm/assignment.js'
 import type { AgentDeps } from '../agent/types.js'
 import { callJson } from '../agent/llm-json.js'
 import { loadMemory, renderFacts, renderHistory } from '../agent/memory.js'
+import { typingMs } from '../agent/pacing.js'
 import { AgentTools } from '../agent/tools/index.js'
+import type { AvailableSlot } from '../providers/calendar.js'
+import { AppointmentService } from '../scheduling/appointment-service.js'
+import { pickUnitMedia, readUnitMedia } from '../settings/unit-media.js'
+import type { TenantContext } from '../tenant/context.js'
 import { ProductService } from '../catalog/product-service.js'
 import { ConsentService } from '../crm/consent-service.js'
 import { OutboundService } from '../outbound/service.js'
@@ -73,24 +82,42 @@ export class FollowUpExecutor {
     if (conversation.lastInboundAt && conversation.lastInboundAt > fu.createdAt)
       return skip('customer_replied')
 
-    // The automatic touches went unanswered and the window closed: a human takes it from here
+    // A human takes it from here: either an ad lead that stayed quiet after the first reply (a call
+    // within the hour, beside the automatic touches) or the touches went unanswered and the window
+    // closed
     if (fu.strategy === 'task_for_human') {
-      await createTask(db, {
-        data: {
-          tenantId: fu.tenantId,
-          leadId: fu.leadId,
-          title: 'Lead não respondeu às retomadas automáticas: tentar contato por ligação',
-          kind: 'call',
-          priority: 'normal',
-          createdBy: 'agent',
-          assigneeId: fu.lead.ownerId ?? (await pickOwner(db, fu.lead.unitId)),
-        },
-      })
-      await db.lead.update({
-        where: { id: fu.leadId },
-        data: { nextFollowupAt: null, nextFollowupReason: null },
-      })
-      return skip('handed_to_human')
+      const adCall = fu.scenario === CALL_TASK_SCENARIO
+      // a call that is still waiting to be made is not asked for twice
+      const waiting = adCall
+        ? null
+        : await db.task.findFirst({
+            where: { leadId: fu.leadId, kind: 'call', status: 'open', createdBy: 'agent' },
+            select: { id: true },
+          })
+      if (!waiting)
+        await createTask(db, {
+          data: {
+            tenantId: fu.tenantId,
+            leadId: fu.leadId,
+            title: adCall
+              ? 'Lead de anúncio não respondeu à primeira mensagem: ligar'
+              : 'Lead não respondeu às retomadas automáticas: tentar contato por ligação',
+            description: adCall
+              ? await this.adCallNote(fu.goal, conversation.id, fu.lead.unit.timezone)
+              : undefined,
+            kind: 'call',
+            priority: adCall ? 'high' : 'normal',
+            createdBy: 'agent',
+            assigneeId: fu.lead.ownerId ?? (await pickOwner(db, fu.lead.unitId)),
+          },
+        })
+      // the ad call leaves the next automatic touch on the lead as it is
+      if (!adCall)
+        await db.lead.update({
+          where: { id: fu.leadId },
+          data: { nextFollowupAt: null, nextFollowupReason: null },
+        })
+      return skip(adCall ? 'call_task_created' : 'handed_to_human')
     }
 
     // the follow-up speaks as the agent of the conversation's channel (its name and sales mode)
@@ -160,6 +187,29 @@ export class FollowUpExecutor {
           select: { draftMessage: true },
         })
       : []
+    const closing = fu.scenario === CLOSING_SCENARIO
+    const timezone = fu.lead.unit.timezone
+    const now = new Date()
+    // The first touch goes out as an answer to the person's own message, quoted above it. Only a
+    // text is quoted: its words travel with the reply, so the channel does not have to find it.
+    const lastInbound =
+      !closing && earlier.length === 0 && isInWindowScenario(fu.scenario)
+        ? await db.message.findFirst({
+            where: { conversationId: conversation.id, direction: 'inbound' },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, type: true, text: true, providerMessageId: true },
+          })
+        : null
+    const quote =
+      lastInbound?.type === 'text' && lastInbound.text && lastInbound.providerMessageId
+        ? lastInbound
+        : null
+    // The last touch brings something to look at and two real times for the visit, in place of
+    // asking again whether the person is still interested
+    const slots = closing
+      ? pickVisitSlots(await this.visitSlots(ctx, fu.lead.unitId), timezone, now)
+      : []
+    const media = closing ? await this.unitMedia(fu, conversation.id) : null
     const catalog = await new ProductService(db).catalogForAgent(ctx, fu.lead.unitId)
     const prompt = await prompts.resolve(fu.tenantId, 'followup.compose')
     const composed = PromptRegistry.render(prompt.content, {
@@ -176,9 +226,16 @@ export class FollowUpExecutor {
     })
     const user = `${composed}\n\n${followUpDirectives({
       touch: earlier.length + 1,
-      closing: fu.scenario === CLOSING_SCENARIO,
+      closing,
       previous: earlier.flatMap((e) => (e.draftMessage ? [e.draftMessage] : [])),
       sdr: settings.salesMode === 'sdr',
+      quoting: !!quote,
+      owed: fu.scenario === FIRST_CONTACT_SCENARIO,
+      firstName: fu.lead.contact.firstName,
+      overnight:
+        !!conversation.lastInboundAt && wroteLastNight(conversation.lastInboundAt, now, timezone),
+      slots: slots.map((s) => formatInZone(s.start, timezone, "EEEE dd/MM 'às' HH:mm")),
+      media: media ? { kind: media.item.kind, description: media.item.description } : null,
     })}`
     const res = await callJson(providers.llm, {
       model: settings.models.generate,
@@ -194,11 +251,12 @@ export class FollowUpExecutor {
       reply: res.data.reply,
       catalog,
       knowledge: [],
-      slots: null,
+      // only the times that were offered to the composer may be written
+      slots: slots.length ? slots : null,
       memory,
       maxChars: 400,
       maxQuestions: 1,
-      timezone: fu.lead.unit.timezone,
+      timezone,
       salesMode: settings.salesMode,
     })
     if (!guard.ok) {
@@ -216,12 +274,39 @@ export class FollowUpExecutor {
       })
       return skip('blocked_by_guardrails')
     }
-    const msg = await outbound.send(
-      ctx,
-      conversation.id,
-      { text: applyBrandName(guard.rewrittenReply ?? res.data.reply) },
-      'agent',
-    )
+    const text = applyBrandName(guard.rewrittenReply ?? res.data.reply)
+    // a photo that fails to go must not cost the touch: the text still goes
+    const withMedia = media
+      ? await outbound
+          .sendMedia(
+            ctx,
+            conversation.id,
+            {
+              buffer: media.buffer,
+              mimeType: media.item.mimeType,
+              fileName: media.item.fileName,
+              caption: text,
+              payload: { unitMediaId: media.item.id },
+            },
+            'agent',
+          )
+          .catch((err: unknown) => {
+            logger.warn({ err, followUpId }, 'unit media not sent, sending the text alone')
+            return null
+          })
+      : null
+    const msg =
+      withMedia ??
+      (await outbound.send(
+        ctx,
+        conversation.id,
+        {
+          text,
+          ...(quote ? { replyToMessageId: quote.id } : {}),
+          ...(settings.humanPacing ? { typingMs: typingMs(text) } : {}),
+        },
+        'agent',
+      ))
     await db.followUp.update({
       where: { id: followUpId },
       data: { draftMessage: guard.rewrittenReply ?? res.data.reply },
@@ -248,6 +333,66 @@ export class FollowUpExecutor {
     })
     await this.scheduleNext(fu, conversation)
     return { status: 'sent', messageId: msg.id }
+  }
+
+  /** Open times for a visit in the next days; none when the unit has no calendar to consult. */
+  private async visitSlots(ctx: TenantContext, unitId: string): Promise<AvailableSlot[]> {
+    const { db, providers, logger } = this.deps
+    try {
+      return await new AppointmentService(db, providers.calendar).getAvailableSlots(ctx, unitId, {
+        to: new Date(Date.now() + 5 * 864e5),
+        limit: 40,
+      })
+    } catch (err) {
+      logger.warn({ err, unitId }, 'no visit times for the follow-up')
+      return []
+    }
+  }
+
+  /** A photo or video of the unit that this conversation has not received yet, with its file. */
+  private async unitMedia(
+    fu: { leadId: string; lead: { unit: { settings: unknown } } },
+    conversationId: string,
+  ) {
+    const { db, providers, logger } = this.deps
+    const library = readUnitMedia(fu.lead.unit.settings)
+    if (!library.length) return null
+    const sent = await db.message.findMany({
+      where: { conversationId, direction: 'outbound', type: { in: ['image', 'video'] } },
+      select: { payload: true },
+    })
+    const item = pickUnitMedia(
+      library,
+      sent.flatMap((m) => {
+        const id = (m.payload as { unitMediaId?: unknown } | null)?.unitMediaId
+        return typeof id === 'string' ? [id] : []
+      }),
+      fu.leadId,
+    )
+    if (!item) return null
+    try {
+      return { item, buffer: await providers.storage.get(item.storageKey) }
+    } catch (err) {
+      logger.warn({ err, mediaId: item.id }, 'unit media file not found in storage')
+      return null
+    }
+  }
+
+  /** What the consultant should know before calling: the ad, and whether the reply was read. */
+  private async adCallNote(
+    goal: string | null,
+    conversationId: string,
+    timezone: string,
+  ): Promise<string> {
+    const reply = await this.deps.db.message.findFirst({
+      where: { conversationId, direction: 'outbound', authorType: 'agent' },
+      orderBy: { createdAt: 'desc' },
+      select: { readAt: true },
+    })
+    const read = reply?.readAt
+      ? `A primeira resposta foi lida às ${formatInZone(reply.readAt, timezone, 'HH:mm')} e a pessoa não respondeu.`
+      : 'A primeira resposta ainda não aparece como lida.'
+    return [goal ? `${goal}.` : null, read].filter(Boolean).join(' ')
   }
 
   /**

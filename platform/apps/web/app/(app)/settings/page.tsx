@@ -82,6 +82,7 @@ interface AgentSettings {
   voiceName: string
   imageUnderstanding: boolean
   reactions: boolean
+  humanPacing: boolean
   handoffRules: Record<string, unknown> & { keywords?: string[] }
   outOfHoursMessage: string | null
   businessHours: Array<{ weekday: number; start: string; end: string }>
@@ -288,6 +289,11 @@ function AgentForm({ profile }: { profile: string }) {
               onChange={(v) => setS({ ...s, reactions: v })}
               label="Reagir com emoji às mensagens do cliente (de vez em quando)"
             />
+            <Toggle
+              checked={s.humanPacing}
+              onChange={(v) => setS({ ...s, humanPacing: v })}
+              label="Ritmo de gente: “digitando…” mais longo e resposta em duas mensagens curtas"
+            />
           </div>
           <div className="md:col-span-2">
             <Field label="Mensagem fora do horário (opcional)">
@@ -405,6 +411,7 @@ function AgentForm({ profile }: { profile: string }) {
               voiceName: s.voiceName,
               imageUnderstanding: s.imageUnderstanding,
               reactions: s.reactions,
+              humanPacing: s.humanPacing,
               handoffRules: s.handoffRules,
               outOfHoursMessage: s.outOfHoursMessage,
               businessHours: { rules: s.businessHours },
