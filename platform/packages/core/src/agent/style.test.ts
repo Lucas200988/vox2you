@@ -77,5 +77,19 @@ describe('a reply that reads like a person on WhatsApp', () => {
     expect(hint).not.toContain('investimento')
     expect(hint).not.toContain('começaram assim')
     expect(hint).not.toContain('nome da pessoa')
+    expect(hint).not.toContain('modalidades')
+  })
+
+  it('makes room for the reply that presents the courses side by side', () => {
+    const hint = styleHint({
+      recent: [],
+      firstName: null,
+      target: 280,
+      max: 600,
+      closer: false,
+      longer: 1000,
+    })
+    expect(hint).toContain('Exceção nesta mensagem')
+    expect(hint).toContain('até 1000 caracteres')
   })
 })

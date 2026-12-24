@@ -188,4 +188,16 @@ describe('followUpDirectives', () => {
     expect(nudge).not.toContain('22/12')
     expect(nudge).not.toContain('legenda')
   })
+  it('closes pointing to the Instagram of the unit when there is no photo to send', () => {
+    const d = followUpDirectives({ touch: 2, closing: true, previous: [], sdr: true, slots: ['terça-feira 22/12 às 10:00', 'quarta-feira 23/12 às 18:00'], instagram: true })
+    expect(d).toContain('Instagram da unidade')
+    expect(d).toContain('não escreva link')
+    // the invitation with the two times comes before it
+    expect(d.indexOf('terça-feira 22/12 às 10:00 ou')).toBeLessThan(d.indexOf('Instagram da unidade'))
+    // a photo takes its place, and the first touch never carries it
+    const photo = followUpDirectives({ touch: 2, closing: true, previous: [], sdr: true, media: { kind: 'image' }, instagram: true })
+    expect(photo).not.toContain('Instagram')
+    const nudge = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: true, instagram: true })
+    expect(nudge).not.toContain('Instagram')
+  })
 })

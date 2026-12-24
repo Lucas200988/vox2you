@@ -98,6 +98,8 @@ export function renderUnitInfo(
     visitLabel: string
     /** The calendar's slot length: the only visit duration the agent may quote */
     visitDurationMin?: number | null
+    /** Link of the unit's Instagram profile, when the team registered one */
+    instagramUrl?: string | null
   },
 ): string {
   const address = fullAddress(unit)
@@ -116,6 +118,9 @@ export function renderUnitInfo(
       : 'Duração da visita: não informada (não cite duração)',
     opts.visitInstructions?.trim()
       ? `Sobre a ${opts.visitLabel}: ${opts.visitInstructions.trim()}`
+      : '',
+    opts.instagramUrl
+      ? `Instagram da unidade: ${opts.instagramUrl} (fotos e vídeos das turmas e do dia a dia, sempre atualizados). Indique quando a pessoa pedir fotos ou quiser ver o espaço, as turmas ou resultados de alunos: no máximo uma vez na conversa, copiando o link exatamente como está, e sempre junto do convite para a visita, nunca no lugar dele.`
       : '',
   ]
   return lines.filter(Boolean).join('\n')

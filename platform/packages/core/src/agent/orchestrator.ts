@@ -41,12 +41,19 @@ import {
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
 import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
 import {
+  COURSE_OVERVIEW_MAX_CHARS,
   connectionHint,
   connectionState,
+  courseOverviewDue,
+  courseOverviewHint,
+  courseOverviewOf,
+  coursesPresented,
   mainCourse,
+  openCourses,
   visitDeclined,
   visitDeclinedHint,
   visitDeclinedOf,
+  withCourseOverview,
   withVisitDeclined,
 } from './connection.js'
 import {
@@ -90,6 +97,7 @@ import {
   unitDisplayName,
   visitConfirmationText,
 } from './visit-info.js'
+import { instagramUrl, readUnitInstagram } from '../settings/unit-instagram.js'
 
 const COMMERCIAL_INTENTS = new Set([
   'info_request',
@@ -337,9 +345,12 @@ export class AgentOrchestrator {
         longitude: true,
         phone: true,
         timezone: true,
+        settings: true,
       },
     })
     if (!unit) throw new Error(`Unit ${input.unitId} not found for tenant`)
+    const { settings: unitSettings, ...unitData } = unit
+    const instagram = readUnitInstagram(unitSettings)
     // same calendar the booking uses: the default one, else the first
     const calendar = await db.calendar.findFirst({
       where: { unitId: input.unitId },
@@ -396,7 +407,11 @@ export class AgentOrchestrator {
       startedAt: Date.now(),
       trace,
       settings,
-      unit: { ...unit, visitDurationMin: calendar?.slotDurationMin ?? null },
+      unit: {
+        ...unitData,
+        visitDurationMin: calendar?.slotDurationMin ?? null,
+        instagramUrl: instagram ? instagramUrl(instagram) : null,
+      },
       salesBrain: brain,
       salesBrainVersion: version,
       promptVersions: {},
@@ -645,6 +660,31 @@ export class AgentOrchestrator {
           hasAppointment: Boolean(ctx.memory.upcomingAppointment),
         }),
     )
+    // an SDR whose invitation is not accepted presents the courses once, as the consultant does
+    ctx.classification = withCourseOverview(
+      ctx.classification,
+      ctx.settings.salesMode === 'sdr' &&
+        courseOverviewDue({
+          recent: ctx.memory.recent,
+          visitLabel: ctx.settings.visitLabel,
+          text: ctx.text,
+          classification: ctx.classification,
+          resisting: isObjection(ctx.classification),
+          hasAppointment: Boolean(ctx.memory.upcomingAppointment),
+          presented: ctx.memory.courseOverviews > 0,
+        }),
+    )
+  }
+
+  /**
+   * SDR: the courses this reply presents because the visit was not accepted, or null on any other
+   * turn (and when a consultant already presented them by hand in this conversation).
+   */
+  private overviewCourses(ctx: AgentContext) {
+    if (ctx.settings.salesMode !== 'sdr' || !courseOverviewOf(ctx.classification)) return null
+    const courses = openCourses(ctx.catalog ?? [])
+    const names = courses.map((p) => p.name)
+    return coursesPresented(ctx.memory.recent, names) ? null : courses
   }
 
   /**
@@ -735,6 +775,7 @@ export class AgentOrchestrator {
     return (
       Boolean(budgetStepOf(ctx.classification)) ||
       visitDeclinedOf(ctx.classification) ||
+      courseOverviewOf(ctx.classification) ||
       stillOvercoming({
         objection: Boolean(ctx.objection),
         objectionAttempts: ctx.memory.objectionAttempts,
@@ -766,7 +807,8 @@ export class AgentOrchestrator {
       signals: c.signals,
       answeringAgentQuestion: answersAgentQuestion(ctx.memory.recent),
       handedBack: justHandedBack(ctx.memory.recent),
-      budgetStep: budget,
+      // presenting the courses after a refused visit is the agent's own turn too
+      budgetStep: budget || courseOverviewOf(c),
     })
     if (decision.handoff) {
       ctx.handoffReason = decision.reason ?? decision.code ?? 'handoff'
@@ -891,6 +933,7 @@ export class AgentOrchestrator {
         visitInstructions: ctx.settings.visitInstructions,
         visitLabel: ctx.settings.visitLabel,
         visitDurationMin: ctx.unit.visitDurationMin,
+        instagramUrl: ctx.unit.instagramUrl,
       }),
       ctx.memory.upcomingAppointment
         ? `VISITA JÁ AGENDADA: ${formatInZone(ctx.memory.upcomingAppointment.startsAt, ctx.unit.timezone, "EEEE dd/MM 'às' HH:mm")} (iso: ${ctx.memory.upcomingAppointment.startsAt.toISOString()}). Se a pessoa quiser mudar o horário, ofereça opções da lista de horários disponíveis e use a ação reschedule_appointment com o iso exato do novo horário. Se quiser cancelar, use cancel_appointment e ofereça reagendar depois. Não crie uma segunda visita.`
@@ -963,9 +1006,11 @@ export class AgentOrchestrator {
     const closer = ctx.settings.salesMode === 'closer'
     const budget = budgetStepOf(ctx.classification)
     const planB = visitDeclinedOf(ctx.classification)
+    const overview = this.overviewCourses(ctx)
     if (budget) hints.push(closerBudgetHint(budget))
     else if (planB)
       hints.push(visitDeclinedHint(ctx.settings.visitLabel, mainCourse(ctx.catalog ?? [])))
+    else if (overview) hints.push(courseOverviewHint(ctx.settings.visitLabel, overview))
     else if (ctx.objection)
       hints.push(
         closer
@@ -980,7 +1025,7 @@ export class AgentOrchestrator {
     if (ctx.catalog && ctx.tiers) hints.push(...tierHints(ctx.catalog, ctx.tiers))
     // three discovery questions at most, then the invitation to the visit
     const connection =
-      budget || planB || ctx.objection
+      budget || planB || overview || ctx.objection
         ? null
         : connectionHint({
             state: connectionState(ctx.memory.recent, ctx.settings.visitLabel),
@@ -998,6 +1043,7 @@ export class AgentOrchestrator {
         max: ctx.settings.maxReplyChars,
         closer,
         twoMessages: ctx.settings.humanPacing,
+        ...(overview ? { longer: COURSE_OVERVIEW_MAX_CHARS } : {}),
       }),
     )
     const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
@@ -1056,6 +1102,10 @@ export class AgentOrchestrator {
 
   private async validate(ctx: AgentContext) {
     const trustedText = this.trustedText(ctx)
+    // the reply that presents the courses side by side has room for one short block per course
+    const maxChars = this.overviewCourses(ctx)
+      ? Math.max(ctx.settings.maxReplyChars, COURSE_OVERVIEW_MAX_CHARS)
+      : ctx.settings.maxReplyChars
     const g = runGuardrails({
       reply: ctx.finalReply ?? '',
       trustedText,
@@ -1064,7 +1114,7 @@ export class AgentOrchestrator {
       knowledge: ctx.knowledge,
       slots: ctx.slots,
       memory: ctx.memory,
-      maxChars: ctx.settings.maxReplyChars,
+      maxChars,
       maxQuestions: ctx.settings.maxQuestionsPerReply,
       timezone: ctx.unit.timezone,
     })
@@ -1103,7 +1153,7 @@ export class AgentOrchestrator {
       knowledge: ctx.knowledge,
       slots: ctx.slots,
       memory: ctx.memory,
-      maxChars: ctx.settings.maxReplyChars,
+      maxChars,
       maxQuestions: ctx.settings.maxQuestionsPerReply,
       timezone: ctx.unit.timezone,
     })
@@ -1438,6 +1488,7 @@ export class AgentOrchestrator {
   private trustedText(ctx: AgentContext): string {
     return [
       ctx.unit.address ?? '',
+      ctx.unit.instagramUrl ?? '',
       ctx.settings.visitInstructions ?? '',
       ctx.settings.paymentInstructions ?? '',
       ctx.settings.persona ?? '',
@@ -2488,7 +2539,7 @@ export function groundedConfidence(input: {
 export function sdrModeRules(visitLabel: string): string {
   return [
     '## MODO SDR (obrigatório)',
-    `Seu único objetivo comercial é agendar uma ${visitLabel}. Você NÃO vende, NÃO apresenta planos ou produtos em detalhe e NÃO fala de preço, parcela, desconto, duração de contrato ou condições comerciais, mesmo que a pessoa insista ou que esses dados apareçam no contexto.`,
+    `Seu único objetivo comercial é agendar uma ${visitLabel}. Você NÃO vende, NÃO apresenta planos ou produtos em detalhe e NÃO fala de preço, parcela, desconto, duração de contrato ou condições comerciais, mesmo que a pessoa insista ou que esses dados apareçam no contexto. A única exceção é a apresentação das modalidades, uma vez na conversa e sem valores, quando uma instrução desta mensagem pedir ("VISITA NÃO ACEITA").`,
     '- Se perguntarem preço, valor ou parcelamento: acolha em uma frase (faz sentido querer saber), explique que os valores e o formato ideal são apresentados na visita, depois de um diagnóstico rápido para indicar exatamente o programa certo, e convide para a visita oferecendo 2 horários concretos da lista de horários disponíveis. Sem pedir desculpas em excesso e sem enrolar.',
     '- Faça descoberta (dor, objetivo, contexto) só o suficiente para gerar valor e personalizar o convite: no máximo 3 perguntas de descoberta na conversa inteira; o diagnóstico completo acontece na visita.',
     '- Conexão: nas primeiras mensagens, reaja ao que a pessoa escreveu usando 1 palavra dela e normalize a dor ("é mais comum do que parece"); só então faça 1 pergunta.',
@@ -2498,7 +2549,8 @@ export function sdrModeRules(visitLabel: string): string {
     '- Formato da visita: prefira sempre presencial. Se pedirem online, diga com leveza que a grande maioria dos alunos prefere vir, porque gosta de conhecer onde vai estudar, a estrutura e o palco, e ofereça 2 horários presenciais.',
     '- Decisor: se a decisão envolver mais alguém (cônjuge, pais, sócio, gestor), convide essa pessoa para vir junto, porque é difícil repassar depois com a mesma clareza o que será mostrado lá.',
     '- Compromisso: ao confirmar o horário, reforce que a visita não tem custo nem compromisso de matrícula e que o único compromisso é com o horário combinado, porque ele fica reservado para ela.',
-    '- "Me manda as informações por aqui": aceite com leveza, explique que o programa certo se define na visita e ofereça o endereço e 2 horários. Não envie grade, preço nem lista de produtos.',
+    '- "Me manda as informações por aqui": aceite com leveza, explique que o programa certo se define na visita e ofereça o endereço e 2 horários. Se o convite já foi feito e a pessoa não aceitar, a instrução "VISITA NÃO ACEITA" desta mensagem manda apresentar as modalidades: siga-a. Fora dela, não envie lista de produtos, e nunca envie preço nem grade de horários das turmas.',
+    '- Depois de apresentar as modalidades: quando a pessoa disser qual faz mais sentido, comemore a escolha em 1 frase, ligue essa modalidade ao que ela contou e convide de novo para a visita, com 2 horários: é lá que o consultor confirma o caminho e apresenta o investimento. Não apresente as modalidades de novo.',
     '- Nos exemplos do <sales_brain>, "[opção 1]" e "[opção 2]" marcam o lugar de horários reais da lista de horários disponíveis: troque pelos horários, nunca escreva os colchetes.',
     `- Convide cedo: assim que entender minimamente o objetivo da pessoa (1 ou 2 trocas), ou na hora se ela já mostrar interesse, convide para a ${visitLabel} conectando com o que ela disse (ex.: "lá a gente faz um diagnóstico da sua comunicação e te mostra o caminho para [objetivo dela]").`,
     '- Ao convidar, ofereça SEMPRE 2 horários concretos da lista de horários disponíveis, de preferência no período que a pessoa prefere (manhã, tarde, noite, se você souber). Nunca pergunte só "qual horário fica bom?" sem dar opções.',

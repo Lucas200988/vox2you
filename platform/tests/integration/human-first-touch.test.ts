@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { FollowUpExecutor, UnitMediaService, loadMemory } from '@vox/core'
+import { FollowUpExecutor, UnitMediaService, loadMemory, saveUnitInstagram } from '@vox/core'
 import {
   inbound,
   randomPhone,
@@ -164,5 +164,56 @@ describe.skipIf(!RUN)('First contact: pacing, opening, follow-up and the call to
       where: { leadId: res.leadId, status: 'scheduled' },
     })
     expect(planned.map((f) => f.scenario)).toEqual(['first_contact'])
+  })
+
+  it('points to the Instagram of the unit in the last touch when there is no photo to send', async () => {
+    const res = await inbound(env, randomPhone(), 'Oi, queria saber como funciona o curso', {
+      name: 'Carla Teste',
+    })
+    const leadId = res.leadId!
+    const conversationId = res.conversationId!
+    await saveUnitInstagram(env.db, env.seed.tenantId, env.seed.unitId, 'vox.teste')
+    try {
+      await env.db.followUp.updateMany({
+        where: { leadId, status: 'scheduled' },
+        data: { status: 'cancelled', skipReason: 'test' },
+      })
+      const executor = new FollowUpExecutor(env.deps, env.realtime)
+      const closing = () =>
+        env.db.followUp.create({
+          data: {
+            tenantId: env.seed.tenantId,
+            leadId,
+            conversationId,
+            scheduledAt: new Date(),
+            reason: 'cadence:closing',
+            scenario: 'closing',
+            strategy: 'text',
+            attempt: 2,
+          },
+        })
+
+      const first = await executor.execute((await closing()).id)
+      expect(first.status).toBe('sent')
+      const sent = await env.db.message.findUnique({ where: { id: first.messageId! } })
+      expect(sent?.type).toBe('text')
+      // the link is added by the system, exact and on a line of its own
+      expect(sent?.text?.endsWith('\nhttps://www.instagram.com/vox.teste')).toBe(true)
+      expect(JSON.stringify(env.llm.calls.filter((c) => c.task === 'followup').at(-1)!)).toContain(
+        'Instagram da unidade',
+      )
+
+      // a conversation receives the profile once
+      await env.db.followUp.updateMany({
+        where: { leadId, status: 'scheduled' },
+        data: { status: 'cancelled', skipReason: 'test' },
+      })
+      const second = await executor.execute((await closing()).id)
+      expect(second.status).toBe('sent')
+      const again = await env.db.message.findUnique({ where: { id: second.messageId! } })
+      expect(again?.text).not.toContain('instagram.com')
+    } finally {
+      await saveUnitInstagram(env.db, env.seed.tenantId, env.seed.unitId, null)
+    }
   })
 })

@@ -20,6 +20,7 @@ interface Unit {
   phone: string | null
   email: string | null
   status: string
+  settings?: { instagram?: string } | null
 }
 
 const TIMEZONES = [
@@ -44,10 +45,12 @@ export function UnitTab() {
   const unit = data?.items.find((u) => u.id === unitId)
   const [form, setForm] = useState<Partial<Unit> | null>(null)
   const [location, setLocation] = useState('')
+  const [instagram, setInstagram] = useState('')
   const toast = useToast()
   useEffect(() => {
     if (unit) {
       setForm(unit)
+      setInstagram(unit.settings?.instagram ? `@${unit.settings.instagram}` : '')
       setLocation(
         unit.latitude != null && unit.longitude != null
           ? `${unit.latitude}, ${unit.longitude}`
@@ -117,6 +120,18 @@ export function UnitTab() {
           <Field label="E-mail da unidade">
             <Input value={form.email ?? ''} onChange={(e) => set('email', e.target.value)} />
           </Field>
+          <div className="md:col-span-2">
+            <Field
+              label="Instagram da unidade"
+              hint="O agente indica o perfil quando a pessoa quer ver o espaço e as turmas, e na última retomada quando não há foto para enviar. Informe o @ ou cole o link do perfil."
+            >
+              <Input
+                value={instagram}
+                placeholder="@vox.cuiaba"
+                onChange={(e) => setInstagram(e.target.value)}
+              />
+            </Field>
+          </div>
         </div>
         <div className="mt-3">
           <Button
@@ -131,6 +146,7 @@ export function UnitTab() {
                   location: location.trim() || null,
                   phone: form.phone || null,
                   email: form.email || null,
+                  instagram: instagram.trim() || null,
                 })
                 await mutate('units')
                 toast.show('Unidade salva')

@@ -274,6 +274,8 @@ export function followUpDirectives(input: {
   slots?: string[]
   /** The message is the caption of a real photo or video of the unit */
   media?: { kind: 'image' | 'video'; description?: string | null } | null
+  /** The link of the unit's Instagram goes on a line of its own right after the closing message */
+  instagram?: boolean
 }): string {
   const slots = (input.closing ? (input.slots ?? []) : []).slice(0, 2)
   const lines = [
@@ -315,6 +317,10 @@ export function followUpDirectives(input: {
       slots.length
         ? `Não pergunte se a pessoa ainda tem interesse e não diga que esta é a última mensagem. Convide para conhecer a unidade, sem custo e sem compromisso, oferecendo ${slots.length > 1 ? `exatamente estes dois horários: ${slots[0]} ou ${slots[1]}. A única pergunta da mensagem é qual dos dois fica melhor` : `este horário: ${slots[0]}. A única pergunta da mensagem é se esse horário fica bom`}.`
         : 'Encerre com leveza: diga que não quer incomodar, deixe a porta aberta ("se agora não for o momento, tudo bem") e faça uma única pergunta simples, de sim ou não, sobre ainda fazer sentido conversar.',
+    )
+  if (input.closing && input.instagram && !input.media)
+    lines.push(
+      'Depois disso, termine com uma frase curta, sem pergunta, chamando para ver no Instagram da unidade como são as turmas e o dia a dia (com as suas palavras, como "enquanto isso, olha como é por aqui:"). O link do perfil entra sozinho logo abaixo da sua mensagem: não escreva link, "@" nem o nome do perfil.',
     )
   return `<retomada>\n${lines.join('\n')}\n</retomada>\nResponda SOMENTE com JSON: {"reply":"..."}`
 }

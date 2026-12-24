@@ -627,6 +627,45 @@ describe.skipIf(!RUN)('API', () => {
     ).toBe(404)
   })
 
+  it('registers the Instagram of the unit from a handle or the link of the profile', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const save = (instagram: string | null) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/units/${unitId}`,
+        headers: h,
+        payload: { instagram },
+      })
+    const stored = async () =>
+      (await db.unit.findUniqueOrThrow({ where: { id: unitId } })).settings as Record<
+        string,
+        unknown
+      > | null
+
+    const fromLink = await save('https://www.instagram.com/Vox.Teste/?igsh=abc123')
+    expect(fromLink.statusCode, fromLink.body).toBe(200)
+    expect(fromLink.json().settings).toMatchObject({ instagram: 'vox.teste' })
+    expect((await stored())?.['instagram']).toBe('vox.teste')
+
+    // the link of a publication is not a profile: nothing changes
+    const post = await save('https://www.instagram.com/p/C8abcDEF123/')
+    expect(post.statusCode, post.body).toBe(400)
+    expect((await stored())?.['instagram']).toBe('vox.teste')
+
+    // saving the rest of the form leaves it as it is; an empty field clears it
+    const other = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/units/${unitId}`,
+      headers: h,
+      payload: { phone: '+55 65 99999-0000' },
+    })
+    expect(other.statusCode, other.body).toBe(200)
+    expect((await stored())?.['instagram']).toBe('vox.teste')
+    const cleared = await save(null)
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect((await stored())?.['instagram']).toBeUndefined()
+  })
+
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {
     const h = { authorization: `Bearer ${token}` }
     const kanban = await app.inject({

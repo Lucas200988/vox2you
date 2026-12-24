@@ -100,6 +100,8 @@ export interface MemorySnapshot {
   priceAsks: number
   /** Price objections the agent already answered: the next table only opens after the value was defended once */
   priceObjections: number
+  /** Replies that presented the courses after the visit was not accepted (SDR, see agent/connection.ts) */
+  courseOverviews: number
   /** Closer: whether the agent already asked how much the customer plans to invest, and offered what fits */
   budget?: BudgetHistory
   optedOut: boolean
@@ -137,6 +139,8 @@ export interface AgentContext {
     timezone: string
     /** Length of a visit on the unit's default calendar (minutes) */
     visitDurationMin: number | null
+    /** Link of the unit's Instagram profile (null when not registered) */
+    instagramUrl: string | null
   }
   salesBrain: SalesBrain
   salesBrainVersion: number

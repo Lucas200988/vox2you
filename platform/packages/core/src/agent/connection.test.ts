@@ -2,15 +2,24 @@ import { describe, expect, it } from 'vitest'
 import type { Classification } from '@vox/shared'
 import { isObjection } from '../handoff/rules.js'
 import {
+  COURSE_OVERVIEW,
+  COURSE_OVERVIEW_MAX_CHARS,
   MAX_CONNECTION_QUESTIONS,
   VISIT_DECLINED,
+  awaitingVisitAnswer,
   connectionHint,
   connectionState,
+  courseOverviewDue,
+  courseOverviewHint,
+  courseOverviewOf,
+  coursesPresented,
   invitesToVisit,
   mainCourse,
+  openCourses,
   visitDeclined,
   visitDeclinedHint,
   visitDeclinedOf,
+  withCourseOverview,
   withVisitDeclined,
 } from './connection.js'
 
@@ -192,5 +201,137 @@ describe('plan B: the visit was not accepted', () => {
     expect(mainCourse([p('incompany', 'incompany'), p('master', 'course')])?.slug).toBe('master')
     expect(mainCourse([p('incompany', 'incompany')])?.slug).toBe('incompany')
     expect(mainCourse([])).toBeNull()
+  })
+})
+
+describe('SDR: the visit was not accepted, the courses are presented', () => {
+  const invited = [...third, agent(INVITE)]
+  const due = (text: string, over: Partial<Parameters<typeof courseOverviewDue>[0]> = {}) =>
+    courseOverviewDue({
+      recent: [...invited, customer(text)],
+      visitLabel: VISIT,
+      text,
+      classification: { intent: 'info_request', signals: [] },
+      resisting: false,
+      hasAppointment: false,
+      presented: false,
+      ...over,
+    })
+  const course = (slug: string, over: Record<string, unknown> = {}) => ({
+    slug,
+    name: slug.charAt(0).toUpperCase() + slug.slice(1),
+    category: 'course',
+    audience: 'b2c',
+    shortDescription: `Sobre ${slug}` as string | null,
+    durationText: null as string | null,
+    format: null as string | null,
+    benefits: [] as string[],
+    offers: [{}] as unknown[],
+    ...over,
+  })
+
+  it('knows when the customer is answering an offer of times', () => {
+    expect(awaitingVisitAnswer(invited, VISIT)).toBe(true)
+    // times offered without the word "visita" are still the invitation
+    expect(
+      awaitingVisitAnswer([agent('Consigo hoje às 15:20 ou às 16:00, qual fica melhor?')]),
+    ).toBe(true)
+    expect(awaitingVisitAnswer(third, VISIT)).toBe(false)
+    // a consultant typing, or the message that announced a hand-off, is not the agent inviting
+    const consultant = { direction: 'outbound', authorType: 'user', text: 'Consigo às 15:00.' }
+    expect(awaitingVisitAnswer([...invited, consultant], VISIT)).toBe(false)
+    expect(awaitingVisitAnswer([agent('Um consultor te chama às 15:00.', true)])).toBe(false)
+  })
+
+  it('takes a refusal, a delay, or asking for values and information instead of a time', () => {
+    const later = { intent: 'objection', signals: ['later'] }
+    expect(due('agora não dá', { resisting: true, classification: later })).toBe(true)
+    const price = { intent: 'price_request', signals: [] }
+    expect(due('poderia me passar quanto fica?', { classification: price })).toBe(true)
+    expect(due('me manda as informações por aqui')).toBe(true)
+    expect(due('quais cursos vocês têm?')).toBe(true)
+    expect(due('poderia me informar os valores')).toBe(true)
+  })
+
+  it('leaves alone who accepts, asks the way, or was not invited', () => {
+    expect(due('pode ser terça')).toBe(false)
+    expect(due('onde fica? me manda informações de como chegar')).toBe(false)
+    const booking = { intent: 'booking_request', signals: [] }
+    expect(due('quero marcar, qual o valor?', { classification: booking })).toBe(false)
+    const company = { intent: 'b2b_inquiry', signals: [] }
+    expect(due('me manda informações para a minha equipe', { classification: company })).toBe(false)
+    expect(due('poderia me informar os valores', { recent: [...third, customer('oi')] })).toBe(
+      false,
+    )
+  })
+
+  it('happens once in a conversation, and not with the visit booked', () => {
+    expect(due('agora não dá', { resisting: true, presented: true })).toBe(false)
+    expect(due('agora não dá', { resisting: true, hasAppointment: true })).toBe(false)
+  })
+
+  it('marks the turn, which is still an attempt when it answers an objection', () => {
+    const asked = { intent: 'info_request', signals: [] } as unknown as Classification
+    const marked = withCourseOverview(asked, true)
+    expect(marked.signals).toContain(COURSE_OVERVIEW)
+    expect(courseOverviewOf(marked)).toBe(true)
+    expect(courseOverviewOf(withCourseOverview(marked, false))).toBe(false)
+    // unlike the closer's plan B, the mark does not take the objection out of the count
+    const objection = { intent: 'objection', signals: ['later'] } as unknown as Classification
+    expect(isObjection(withCourseOverview(objection, true))).toBe(true)
+  })
+
+  it('presents the courses with enrollment open, the main one first', () => {
+    const catalog = [
+      course('intensivox', { category: 'immersion' }),
+      course('incompany', { category: 'incompany', audience: 'b2b' }),
+      course('master'),
+      course('voxtime', { offers: [] }),
+      course('academy'),
+    ]
+    expect(openCourses(catalog).map((p) => p.slug)).toEqual(['academy', 'intensivox', 'master'])
+    // no offer registered anywhere: every course for people is presented
+    const noOffers = catalog.map((p) => ({ ...p, offers: [] as unknown[] }))
+    expect(openCourses(noOffers).map((p) => p.slug)).toEqual([
+      'academy',
+      'intensivox',
+      'master',
+      'voxtime',
+    ])
+  })
+
+  it('knows when the courses were already presented, by the agent or by a consultant', () => {
+    const names = ['Academy', 'Master', 'Intensivox']
+    const byHand = {
+      direction: 'outbound',
+      authorType: 'user',
+      text: '🎓 ACADEMY | Formação completa\n🔥 MASTER | Formação acelerada',
+    }
+    expect(coursesPresented([...invited, byHand], names)).toBe(true)
+    expect(coursesPresented([agent('O Academy é o nosso curso mais completo.')], names)).toBe(false)
+    expect(coursesPresented([customer('academy ou master?')], names)).toBe(false)
+    expect(coursesPresented([byHand], ['Academy'])).toBe(false)
+  })
+
+  it('asks for the reply the consultant writes: a block per course, no value, one question', () => {
+    const h = courseOverviewHint(VISIT, [
+      course('academy', {
+        shortDescription: 'Formação completa de comunicação',
+        durationText: '90 horas, 30 aulas práticas',
+        format: '4 mentorias individuais',
+        benefits: ['autoconfiança', 'dicção'],
+      }),
+      course('master'),
+    ])
+    expect(h).toContain('VISITA NÃO ACEITA: a pessoa não aceitou o convite')
+    expect(h).toContain('não insista na visita')
+    expect(h).toContain(
+      '- Academy: Formação completa de comunicação | Carga e duração: 90 horas, 30 aulas práticas | Formato: 4 mentorias individuais | Desenvolve: autoconfiança, dicção',
+    )
+    expect(h).toContain('- Master: Sobre master\n')
+    expect(h).toContain('Não cite valor, parcela nem desconto')
+    expect(h).toContain('Qual das modalidades faz mais sentido para o seu momento atual?')
+    expect(h).toContain(`até ${COURSE_OVERVIEW_MAX_CHARS} caracteres`)
+    expect(courseOverviewHint(VISIT, [])).toContain('use os cursos do <catalog>')
   })
 })

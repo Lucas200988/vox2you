@@ -23,6 +23,7 @@ import { AgentTools } from '../agent/tools/index.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import { AppointmentService } from '../scheduling/appointment-service.js'
 import { pickUnitMedia, readUnitMedia } from '../settings/unit-media.js'
+import { instagramUrl, mentionsInstagram, readUnitInstagram } from '../settings/unit-instagram.js'
 import type { TenantContext } from '../tenant/context.js'
 import { ProductService } from '../catalog/product-service.js'
 import { ConsentService } from '../crm/consent-service.js'
@@ -210,6 +211,9 @@ export class FollowUpExecutor {
       ? pickVisitSlots(await this.visitSlots(ctx, fu.lead.unitId), timezone, now)
       : []
     const media = closing ? await this.unitMedia(fu, conversation.id) : null
+    // With no photo left to send, the last touch points to the unit's Instagram: always current,
+    // and with far more to see than one picture
+    const instagram = closing && !media ? await this.unitInstagram(fu, conversation.id) : null
     const catalog = await new ProductService(db).catalogForAgent(ctx, fu.lead.unitId)
     const prompt = await prompts.resolve(fu.tenantId, 'followup.compose')
     const composed = PromptRegistry.render(prompt.content, {
@@ -236,6 +240,7 @@ export class FollowUpExecutor {
         !!conversation.lastInboundAt && wroteLastNight(conversation.lastInboundAt, now, timezone),
       slots: slots.map((s) => formatInZone(s.start, timezone, "EEEE dd/MM 'às' HH:mm")),
       media: media ? { kind: media.item.kind, description: media.item.description } : null,
+      instagram: !!instagram,
     })}`
     const res = await callJson(providers.llm, {
       model: settings.models.generate,
@@ -253,6 +258,8 @@ export class FollowUpExecutor {
       knowledge: [],
       // only the times that were offered to the composer may be written
       slots: slots.length ? slots : null,
+      // the composer is told not to write the link; one copied right is still not a made-up one
+      ...(instagram ? { trustedText: instagram.url } : {}),
       memory,
       maxChars: 400,
       maxQuestions: 1,
@@ -295,15 +302,18 @@ export class FollowUpExecutor {
             return null
           })
       : null
+    // The link is added here, on a line of its own, and not written by the model: it arrives exact
+    const body =
+      instagram && !mentionsInstagram(text, instagram.handle) ? `${text}\n${instagram.url}` : text
     const msg =
       withMedia ??
       (await outbound.send(
         ctx,
         conversation.id,
         {
-          text,
+          text: body,
           ...(quote ? { replyToMessageId: quote.id } : {}),
-          ...(settings.humanPacing ? { typingMs: typingMs(text) } : {}),
+          ...(settings.humanPacing ? { typingMs: typingMs(body) } : {}),
         },
         'agent',
       ))
@@ -376,6 +386,24 @@ export class FollowUpExecutor {
       logger.warn({ err, mediaId: item.id }, 'unit media file not found in storage')
       return null
     }
+  }
+
+  /** The unit's Instagram profile, unless this conversation already received its link. */
+  private async unitInstagram(
+    fu: { lead: { unit: { settings: unknown } } },
+    conversationId: string,
+  ): Promise<{ handle: string; url: string } | null> {
+    const handle = readUnitInstagram(fu.lead.unit.settings)
+    if (!handle) return null
+    const sent = await this.deps.db.message.findFirst({
+      where: {
+        conversationId,
+        direction: 'outbound',
+        text: { contains: `instagram.com/${handle}`, mode: 'insensitive' },
+      },
+      select: { id: true },
+    })
+    return sent ? null : { handle, url: instagramUrl(handle) }
   }
 
   /** What the consultant should know before calling: the ad, and whether the reply was read. */
