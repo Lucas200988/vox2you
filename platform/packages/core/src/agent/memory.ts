@@ -4,6 +4,7 @@ import type { MemorySnapshot } from './types.js'
 import { NotFoundError } from '../errors.js'
 import { countObjectionAttempts } from '../handoff/rules.js'
 import { budgetHistory } from './budget.js'
+import { courseOverviewOf } from './connection.js'
 import { joinBubbles } from './pacing.js'
 import type { LLMProvider } from '../providers/llm.js'
 import { PromptRegistry } from '../prompts/registry.js'
@@ -170,6 +171,7 @@ export async function loadMemory(
     objectionAttempts: objections.attempts,
     priceAsks: objections.priceAsks,
     priceObjections: objections.priceObjections,
+    courseOverviews: answeredRuns.filter((r) => courseOverviewOf(r.classification as never)).length,
     budget: budgetHistory(answeredRuns),
     optedOut: conversation.contact.consents.some((c) => c.status === 'opted_out'),
   }

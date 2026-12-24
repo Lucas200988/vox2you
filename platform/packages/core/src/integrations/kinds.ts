@@ -54,7 +54,7 @@ export const INTEGRATION_KINDS: IntegrationKindDef[] = [
         key: 'modelSmart',
         label: 'Modelo principal (opcional)',
         placeholder: 'claude-sonnet-5-5',
-        help: 'Padrão: claude-sonnet-5-5. Use claude-haiku-5-5 para reduzir ainda mais o custo (teste antes no Playground).',
+        help: 'Padrão: claude-sonnet-5-5. O mais recente é claude-sonnet-5-6, pelo mesmo preço. Use claude-haiku-5-5 para reduzir ainda mais o custo. Teste antes no Playground.',
       },
       { key: 'modelFast', label: 'Modelo rápido (opcional)', placeholder: 'claude-haiku-4-5' },
     ],

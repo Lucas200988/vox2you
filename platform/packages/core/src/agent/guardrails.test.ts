@@ -44,6 +44,7 @@ const memory: MemorySnapshot = {
   objectionAttempts: 0,
   priceAsks: 0,
   priceObjections: 0,
+  courseOverviews: 0,
   optedOut: false,
 }
 

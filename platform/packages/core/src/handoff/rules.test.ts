@@ -85,6 +85,10 @@ describe('evaluateHandoff', () => {
     // an objection that came with a price question is one attempt, not also a repeated price question
     expect(countObjectionAttempts([run('price_request'), run('price_request', ['time_objection'])])).toEqual({ attempts: 1, priceAsks: 1, priceObjections: 0 })
     expect(countObjectionAttempts([run('objection', ['price_objection']), run('objection', ['time_objection']), run('objection', ['later', 'visit_declined'])])).toEqual({ attempts: 2, priceAsks: 0, priceObjections: 1 })
+    // an SDR presenting the courses used one attempt, and the turn is never counted twice
+    expect(countObjectionAttempts([run('info_request', ['course_overview'])])).toEqual({ attempts: 1, priceAsks: 0, priceObjections: 0 })
+    expect(countObjectionAttempts([run('objection', ['later', 'course_overview'])])).toEqual({ attempts: 1, priceAsks: 0, priceObjections: 0 })
+    expect(countObjectionAttempts([run('price_request', ['course_overview']), run('price_request')])).toEqual({ attempts: 1, priceAsks: 2, priceObjections: 0 })
   })
   it('does not take moving forward or the budget conversation for an objection', () => {
     // a signal the classifier carried over does not turn "sim, quero" into resistance

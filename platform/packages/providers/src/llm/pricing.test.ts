@@ -9,6 +9,13 @@ describe('estimateCostUsd', () => {
     expect(estimateCostUsd('claude-sonnet-5-5', 0, 1_000_000)).toBe(10)
   })
 
+  it('prices Sonnet 5.6 like Sonnet 5.5, cache reads included', () => {
+    expect(estimateCostUsd('claude-sonnet-5-6', 1_000_000, 0)).toBe(2)
+    expect(estimateCostUsd('claude-sonnet-5-6', 0, 1_000_000)).toBe(10)
+    // reads at 0.05x of the input price, not the 0.1x of the "claude-sonnet-5" prefix
+    expect(estimateCostUsd('claude-sonnet-5-6', 0, 0, 1_000_000, 0)).toBe(0.1)
+  })
+
   it('bills cache writes at 1.25x and cache reads at the model multiplier', () => {
     // Sonnet 5.5: $2 input, reads at 0.05x = $0.10, writes at 1.25x = $2.50
     expect(estimateCostUsd('claude-sonnet-5-5', 0, 0, 1_000_000, 0)).toBe(0.1)

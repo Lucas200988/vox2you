@@ -57,6 +57,19 @@ describe('renderUnitInfo', () => {
     )
     expect(info).toContain('não invente')
     expect(info).toContain('não cite duração')
+    expect(info).not.toContain('Instagram')
+  })
+
+  it('gives the agent the Instagram of the unit, to point to beside the invitation', () => {
+    const info = renderUnitInfo(unit, {
+      businessHours: [],
+      visitInstructions: null,
+      visitLabel: 'visita',
+      instagramUrl: 'https://www.instagram.com/vox.teste',
+    })
+    expect(info).toContain('Instagram da unidade: https://www.instagram.com/vox.teste ')
+    expect(info).toContain('no máximo uma vez na conversa')
+    expect(info).toContain('nunca no lugar dele')
   })
 })
 

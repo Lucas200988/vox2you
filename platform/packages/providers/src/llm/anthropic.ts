@@ -17,7 +17,7 @@ const SUPPORTS_EFFORT = /^claude-(opus-5|opus-4-[678]|sonnet-5|sonnet-4-6|haiku-
 const SUPPORTS_TEMPERATURE = /^claude-(haiku-4|haiku-3|sonnet-4-5|opus-4-5|3)/
 // Models whose safety classifiers may decline a request; with server-side fallbacks the API re-runs a
 // declined request on another model inside the same call instead of returning an empty refusal.
-const SUPPORTS_FALLBACK = /^claude-(sonnet-5-5|opus-5|fable-5-[12])/
+const SUPPORTS_FALLBACK = /^claude-(sonnet-5-[56]|opus-5|fable-5-[12])/
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 
 /**

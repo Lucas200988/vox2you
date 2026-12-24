@@ -1,7 +1,7 @@
 import type { Classification } from '@vox/shared'
 import type { HandoffRules } from '../settings/agent-settings.js'
 import { budgetStepOf } from '../agent/budget.js'
-import { visitDeclinedOf } from '../agent/connection.js'
+import { courseOverviewOf, visitDeclinedOf } from '../agent/connection.js'
 
 export interface HandoffDecision {
   handoff: boolean
@@ -93,6 +93,8 @@ export function countObjectionAttempts(runs: Array<{ classification: unknown }>)
       attempts++
       if (isPriceObjection(c)) priceObjections++
     } else if (c?.intent === 'price_request') priceAsks++
+    // an SDR that presented the courses after "me manda as informações por aqui" used one attempt
+    else if (courseOverviewOf(c)) attempts++
   }
   return { attempts: attempts + Math.max(0, priceAsks - 1), priceAsks, priceObjections }
 }

@@ -142,13 +142,14 @@ export function createProvidersFromEnv(
     const primary = new AnthropicLLMProvider({ apiKey: env.ANTHROPIC_API_KEY })
     llm = env.OPENAI_API_KEY
       ? new FallbackLLMProvider([primary, new OpenAILLMProvider({ apiKey: env.OPENAI_API_KEY })], {
+          // By family: a Claude version newer than this code still has a reserve model. An id the
+          // reserve provider does not know would fail there too, and the customer would get no reply.
           modelMap: {
             openai: {
-              'claude-opus-5-5': 'gpt-4.1',
-              'claude-opus-5': 'gpt-4.1',
-              'claude-sonnet-5-5': 'gpt-4.1',
-              'claude-sonnet-5': 'gpt-4.1',
-              'claude-haiku-4-5': 'gpt-4.1-mini',
+              'claude-fable': 'gpt-4.1',
+              'claude-opus': 'gpt-4.1',
+              'claude-sonnet': 'gpt-4.1',
+              'claude-haiku': 'gpt-4.1-mini',
             },
           },
           onFallback: (from, to, err) =>

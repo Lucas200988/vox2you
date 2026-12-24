@@ -126,6 +126,133 @@ export function connectionHint(input: {
   return null
 }
 
+/**
+ * SDR, when the invitation is not accepted: what the unit's consultant does by hand. Instead of
+ * insisting, the reply presents the courses with enrollment open, each in a short block, and asks
+ * which one fits the person's moment. Once in a conversation, never with a value, and it counts as
+ * one of the agent's attempts: after it, resistance is an objection like any other.
+ */
+
+/** Signal on the run whose reply presents the courses after an SDR's invitation was not accepted */
+export const COURSE_OVERVIEW = 'course_overview'
+/** Room for one short block per course: more than an ordinary reply may have */
+export const COURSE_OVERVIEW_MAX_CHARS = 1000
+const MAX_OVERVIEW_COURSES = 4
+
+const ASKS_ABOUT_COURSES =
+  /\b(informac\w+|detalhes|como funciona\w*|cursos?|modalidades?|opcoes|conteudo|grade|valor(es)?|precos?|quanto (custa|fica|sai|e)|mensalidade|investimento)\b/
+/** Asking the way is on the path to the visit, not instead of it */
+const ASKS_THE_WAY = /\b(endereco|localizacao|onde fica\w*|como cheg\w+|estacionamento|mapa)\b/
+/** The customer is moving forward, or the conversation belongs to another flow */
+const NOT_A_REFUSAL = new Set([
+  'booking_request',
+  'buying_signal',
+  'b2b_inquiry',
+  'human_request',
+  'complaint',
+  'opt_out',
+  'off_topic',
+])
+
+/** The agent's latest message offered the visit or a time for it: the customer is answering it. */
+export function awaitingVisitAnswer(recent: Message[], visitLabel = ''): boolean {
+  const last = [...recent].reverse().find((m) => m.direction !== 'inbound')
+  if (!last || last.authorType !== 'agent' || last.handoff) return false
+  return invitesToVisit(last.text, visitLabel) || TIME.test(fold(last.text))
+}
+
+/** Whether the orchestrator marked this run as the one that presents the courses. */
+export function courseOverviewOf(c: ClassificationLike): boolean {
+  return signalsOf(c).includes(COURSE_OVERVIEW)
+}
+
+/** Marks (or clears) the turn that presents the courses, so the run records it. */
+export function withCourseOverview(c: Classification, due: boolean): Classification {
+  const signals = c.signals.filter((s) => s !== COURSE_OVERVIEW)
+  return { ...c, signals: due ? [...signals, COURSE_OVERVIEW] : signals }
+}
+
+/**
+ * SDR: the invitation just made was not accepted. The customer refuses, puts it off or stalls, or
+ * asks for the values or the information right here instead of choosing a time.
+ */
+export function courseOverviewDue(input: {
+  recent: Message[]
+  visitLabel: string
+  /** What the customer wrote now */
+  text: string
+  classification: ClassificationLike
+  /** The classifier read the message as an objection */
+  resisting: boolean
+  hasAppointment: boolean
+  /** The courses were already presented in this conversation */
+  presented: boolean
+}): boolean {
+  if (input.hasAppointment || input.presented) return false
+  if (!awaitingVisitAnswer(input.recent, input.visitLabel)) return false
+  const intent = String(input.classification?.intent ?? '')
+  if (NOT_A_REFUSAL.has(intent)) return false
+  const text = fold(input.text)
+  const asking =
+    intent === 'price_request' || (ASKS_ABOUT_COURSES.test(text) && !ASKS_THE_WAY.test(text))
+  return input.resisting || asking
+}
+
+type OverviewCourse = Pick<
+  AgentCatalogProduct,
+  'slug' | 'name' | 'category' | 'audience' | 'shortDescription' | 'durationText' | 'format'
+> & { benefits: string[]; offers: unknown[] }
+
+/** The courses a person can enroll in today: those with an offer in force, the main one first. */
+export function openCourses<T extends Pick<OverviewCourse, 'slug' | 'category' | 'audience'>>(
+  catalog: Array<T & { offers: unknown[] }>,
+): Array<T & { offers: unknown[] }> {
+  const consumer = catalog.filter((p) => p.audience !== 'b2b' && p.category !== 'incompany')
+  const selling = consumer.filter((p) => p.offers.length > 0)
+  const list = selling.length ? selling : consumer
+  const main = mainCourse(list)
+  const ordered = main ? [main, ...list.filter((p) => p !== main)] : list
+  return ordered.slice(0, MAX_OVERVIEW_COURSES)
+}
+
+/** Someone (the agent or a consultant) already presented the courses side by side. */
+export function coursesPresented(recent: Message[], names: string[]): boolean {
+  const wanted = [...new Set(names.map((n) => fold(n).trim()).filter((n) => n.length > 2))]
+  if (wanted.length < 2) return false
+  return recent.some((m) => {
+    if (m.direction === 'inbound') return false
+    const text = fold(m.text)
+    return wanted.filter((n) => text.includes(n)).length >= 2
+  })
+}
+
+/** SDR: the invitation was not accepted, so the courses are presented and the person chooses. */
+export function courseOverviewHint(
+  visitLabel: string,
+  courses: OverviewCourse[],
+  maxChars = COURSE_OVERVIEW_MAX_CHARS,
+): string {
+  const data = courses.length
+    ? courses
+        .map((p) =>
+          [
+            `- ${p.name}: ${p.shortDescription?.trim() || 'sem descrição cadastrada'}`,
+            p.durationText?.trim() ? `Carga e duração: ${p.durationText.trim()}` : '',
+            p.format?.trim() ? `Formato: ${p.format.trim()}` : '',
+            p.benefits.length ? `Desenvolve: ${p.benefits.join(', ')}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | '),
+        )
+        .join('\n')
+    : '- (use os cursos do <catalog>)'
+  return [
+    `VISITA NÃO ACEITA: a pessoa não aceitou o convite para a ${visitLabel}: recusou, adiou, enrolou ou pediu os valores ou as informações por aqui em vez de escolher um horário. Nesta mensagem, não insista na visita, não rebata, não ofereça horários e não ofereça consultor humano. Faça como o consultor da unidade faz: acolha em uma frase curta ("sem problema, te explico por aqui") e apresente as modalidades com matrículas abertas, da mais completa para a mais curta, cada uma em um bloco curto. Na primeira linha do bloco, o nome em maiúsculas e o formato com a carga horária (como em "ACADEMY | Formação completa – 90 horas"; um emoji no começo da linha, se combinar). Embaixo, 1 ou 2 frases sobre para quem é e o que desenvolve.`,
+    `Use só estes dados, sem inventar carga horária, número de aulas, mentorias, certificado nem bônus; o que não estiver aqui fica de fora:\n${data}`,
+    `Escreva cargas horárias por extenso ("90 horas", nunca "90h"). Não cite valor, parcela nem desconto: se a pessoa pediu o valor, diga em uma frase que o investimento muda conforme a modalidade e que ele é apresentado assim que vocês definirem o caminho certo para ela. Termine com uma única pergunta: "Qual das modalidades faz mais sentido para o seu momento atual?" Esta mensagem pode ter até ${maxChars} caracteres e vale mais do que qualquer regra anterior que mande não enviar informações de cursos por aqui.`,
+  ].join('\n')
+}
+
 /** Closer, plan B: the invitation was not accepted, so the main course is presented right here. */
 export function visitDeclinedHint(visitLabel: string, course: { name: string } | null): string {
   const which = course ? `o curso principal, ${course.name},` : 'o curso principal do <catalog>'

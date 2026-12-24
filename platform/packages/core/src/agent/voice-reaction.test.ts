@@ -47,5 +47,8 @@ describe('objection handling', () => {
     expect(rules).toContain('JEITO VOX DE ATENDER')
     expect(rules).toContain('até 3 tentativas')
     expect(rules).not.toContain('insiste em preço por mensagem')
+    // the one exception to "no products by message": the courses, once, when the visit is refused
+    expect(rules).toContain('"VISITA NÃO ACEITA"')
+    expect(rules).toContain('Não apresente as modalidades de novo')
   })
 })

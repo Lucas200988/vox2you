@@ -19,10 +19,12 @@ import {
   byteRange,
   contentDisposition,
   hashPassword,
+  instagramHandle,
   integrationKind,
   listUnitAgents,
   loadAgentSettings,
   loadFollowUpPolicy,
+  saveUnitInstagram,
   servedAs,
   type UnitMediaItem,
 } from '@vox/core'
@@ -78,6 +80,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
           phone: z.string().nullable().optional(),
           email: z.string().nullable().optional(),
           timezone: z.string().optional(),
+          /** "@perfil", "perfil" or the link of the profile; empty clears it */
+          instagram: z.string().max(200).nullable().optional(),
         }),
       },
       preHandler: app.requireAuth('settings:write'),
@@ -86,9 +90,15 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const id = (req.params as { id: string }).id
       const unit = await db.unit.findFirst({ where: { id, tenantId: req.auth!.tenantId } })
       if (!unit) throw new NotFoundError('Unit', id)
-      const { location, ...rest } = req.body as {
+      const { location, instagram, ...rest } = req.body as {
         location?: string | null
+        instagram?: string | null
       } & Prisma.UnitUpdateInput
+      const handle = instagram?.trim() ? instagramHandle(instagram) : null
+      if (instagram?.trim() && !handle)
+        throw new ValidationError(
+          'Instagram inválido: informe o @ do perfil (ex.: @vox.cuiaba) ou cole o link do perfil, não o de uma publicação',
+        )
       const data: Prisma.UnitUpdateInput = { ...rest }
       if (location !== undefined) {
         const coords = parseCoordinates(location)
@@ -99,7 +109,11 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         data.latitude = coords?.latitude ?? null
         data.longitude = coords?.longitude ?? null
       }
-      return db.unit.update({ where: { id }, data })
+      const updated = await db.unit.update({ where: { id }, data })
+      if (instagram === undefined) return updated
+      // kept in the unit's settings, beside its photos and videos
+      await saveUnitInstagram(db, req.auth!.tenantId, id, handle)
+      return db.unit.findUniqueOrThrow({ where: { id } })
     },
   )
 
