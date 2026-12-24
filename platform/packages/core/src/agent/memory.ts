@@ -163,6 +163,7 @@ export async function loadMemory(
     consecutiveBlockedRuns,
     objectionAttempts: objections.attempts,
     priceAsks: objections.priceAsks,
+    priceObjections: objections.priceObjections,
     budget: budgetHistory(answeredRuns),
     optedOut: conversation.contact.consents.some((c) => c.status === 'opted_out'),
   }

@@ -97,6 +97,8 @@ export interface MemorySnapshot {
   objectionAttempts: number
   /** Earlier price questions: the first is a question, a repeat counts as an objection */
   priceAsks: number
+  /** Price objections the agent already answered: the next table only opens after the value was defended once */
+  priceObjections: number
   /** Closer: whether the agent already asked how much the customer plans to invest, and offered what fits */
   budget?: BudgetHistory
   optedOut: boolean

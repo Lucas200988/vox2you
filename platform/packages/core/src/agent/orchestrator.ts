@@ -36,6 +36,15 @@ import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
 import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
 import {
+  connectionHint,
+  connectionState,
+  mainCourse,
+  visitDeclined,
+  visitDeclinedHint,
+  visitDeclinedOf,
+  withVisitDeclined,
+} from './connection.js'
+import {
   acceptedTier,
   hasPriceTiers,
   openCatalog,
@@ -610,6 +619,17 @@ export class AgentOrchestrator {
           })
         : null,
     )
+    // a closer whose invitation to the visit is refused or put off presents the main course instead
+    ctx.classification = withVisitDeclined(
+      ctx.classification,
+      ctx.settings.salesMode === 'closer' &&
+        !budgetStepOf(ctx.classification) &&
+        visitDeclined({
+          state: connectionState(ctx.memory.recent, ctx.settings.visitLabel),
+          resisting: isObjection(ctx.classification),
+          hasAppointment: Boolean(ctx.memory.upcomingAppointment),
+        }),
+    )
   }
 
   /**
@@ -699,6 +719,7 @@ export class AgentOrchestrator {
   private overcoming(ctx: AgentContext): boolean {
     return (
       Boolean(budgetStepOf(ctx.classification)) ||
+      visitDeclinedOf(ctx.classification) ||
       stillOvercoming({
         objection: Boolean(ctx.objection),
         objectionAttempts: ctx.memory.objectionAttempts,
@@ -709,7 +730,8 @@ export class AgentOrchestrator {
 
   private checkHandoff(ctx: AgentContext): boolean {
     const c = ctx.classification!
-    const budget = Boolean(budgetStepOf(c))
+    // the budget steps and the course presented after a refused visit are the agent's own turns
+    const budget = Boolean(budgetStepOf(c)) || visitDeclinedOf(c)
     // asking the price again after the visit was offered is resistance to the visit, like any objection
     const objection =
       !budget && (isObjection(c) || (c.intent === 'price_request' && ctx.memory.priceAsks > 0))
@@ -809,6 +831,7 @@ export class AgentOrchestrator {
       classification: ctx.classification,
       attempt: ctx.objection?.attempt ?? ctx.memory.objectionAttempts + 1,
       limit: ctx.settings.handoffRules.onObjectionAttempts ?? 0,
+      valueDefended: ctx.memory.priceObjections > 0,
     })
   }
 
@@ -842,7 +865,9 @@ export class AgentOrchestrator {
     const c = ctx.classification!
     const sdr = ctx.settings.salesMode === 'sdr'
     const modeHints = [
-      sdr ? sdrModeRules(ctx.settings.visitLabel) : closerModeRules(ctx.settings.visitLabel),
+      sdr
+        ? sdrModeRules(ctx.settings.visitLabel)
+        : closerModeRules(ctx.settings.visitLabel, mainCourse(ctx.catalog ?? [])?.name),
       !sdr && ctx.settings.paymentInstructions
         ? `Depois do pagamento (o sistema já envia este texto junto com o link; use para responder dúvidas): ${ctx.settings.paymentInstructions}`
         : '',
@@ -914,7 +939,10 @@ export class AgentOrchestrator {
       : []
     const closer = ctx.settings.salesMode === 'closer'
     const budget = budgetStepOf(ctx.classification)
+    const planB = visitDeclinedOf(ctx.classification)
     if (budget) hints.push(closerBudgetHint(budget))
+    else if (planB)
+      hints.push(visitDeclinedHint(ctx.settings.visitLabel, mainCourse(ctx.catalog ?? [])))
     else if (ctx.objection)
       hints.push(
         closer
@@ -926,6 +954,18 @@ export class AgentOrchestrator {
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
     if (justHandedBack(ctx.memory.recent)) hints.push(HANDED_BACK_HINT)
     if (ctx.catalog && ctx.tiers) hints.push(...tierHints(ctx.catalog, ctx.tiers))
+    // three discovery questions at most, then the invitation to the visit
+    const connection =
+      budget || planB || ctx.objection
+        ? null
+        : connectionHint({
+            state: connectionState(ctx.memory.recent, ctx.settings.visitLabel),
+            visitLabel: ctx.settings.visitLabel,
+            hasAppointment: Boolean(ctx.memory.upcomingAppointment),
+            direct: DIRECT_INTENTS.has(ctx.classification?.intent ?? 'unknown'),
+            hasSlots: Boolean(ctx.slots?.length),
+          })
+    if (connection) hints.push(connection)
     hints.push(
       styleHint({
         recent: ctx.memory.recent,
@@ -2197,6 +2237,17 @@ export class AgentOrchestrator {
   }
 }
 
+/** The customer asked for something specific: answering it comes before the invitation. */
+const DIRECT_INTENTS = new Set<string>([
+  'price_request',
+  'schedule_request',
+  'booking_request',
+  'buying_signal',
+  'b2b_inquiry',
+  'complaint',
+  'opt_out',
+])
+
 /** What changes from one attempt to the next, so the agent never repeats the same argument. */
 export function objectionHint(attempt: number, limit: number): string {
   const n = Math.min(attempt, limit)
@@ -2335,9 +2386,9 @@ export function sdrModeRules(visitLabel: string): string {
     '## MODO SDR (obrigatório)',
     `Seu único objetivo comercial é agendar uma ${visitLabel}. Você NÃO vende, NÃO apresenta planos ou produtos em detalhe e NÃO fala de preço, parcela, desconto, duração de contrato ou condições comerciais, mesmo que a pessoa insista ou que esses dados apareçam no contexto.`,
     '- Se perguntarem preço, valor ou parcelamento: acolha em uma frase (faz sentido querer saber), explique que os valores e o formato ideal são apresentados na visita, depois de um diagnóstico rápido para indicar exatamente o programa certo, e convide para a visita oferecendo 2 horários concretos da lista de horários disponíveis. Sem pedir desculpas em excesso e sem enrolar.',
-    '- Faça descoberta (dor, objetivo, contexto) só o suficiente para gerar valor e personalizar o convite; o diagnóstico completo acontece na visita.',
+    '- Faça descoberta (dor, objetivo, contexto) só o suficiente para gerar valor e personalizar o convite: no máximo 3 perguntas de descoberta na conversa inteira; o diagnóstico completo acontece na visita.',
     '- Conexão: nas primeiras mensagens, reaja ao que a pessoa escreveu usando 1 palavra dela e normalize a dor ("é mais comum do que parece"); só então faça 1 pergunta.',
-    '- Descoberta em camadas, 1 pergunta por vez: situação → o que acontece na hora → impacto → como seria o ideal. Antes de convidar, resuma em 1 frase o que ouviu ("Entendi: você quer X") e conecte isso à visita.',
+    '- Descoberta curta, 1 pergunta por vez: o que trouxe a pessoa, a situação dela e o que mais pesa. Impacto e "como seria o ideal" ficam para a visita. Antes de convidar, resuma em 1 frase o que ouviu ("Entendi: você quer X") e conecte isso à visita.',
     '- JEITO VOX DE ATENDER: alegria e excelência. Escreva com energia e sorriso na voz, comemore o que a pessoa compartilha ("Que demais!", "Adorei saber disso!"), chame pelo primeiro nome quando souber, agradeça, responda tudo o que ela perguntou com capricho e nunca seja seca, fria ou burocrática. Ela precisa sentir que foi muito bem atendida, mesmo que não agende.',
     '- Objeções à visita (preço, falta de tempo, "vou pensar", distância, "prefiro online", "preciso falar com alguém"): contornar é trabalho SEU. Acolha em 1 frase, descubra o motivo real se não estiver claro (1 pergunta) e responda com o argumento do <sales_brain>, terminando com 2 horários. Nunca discuta, nunca cite preço ou duração de curso e nunca repita o mesmo argumento: a cada nova resistência, mude o ângulo. Você tem até 3 tentativas; não ofereça consultor humano por causa de objeção (o sistema transfere sozinho depois da terceira).',
     '- Formato da visita: prefira sempre presencial. Se pedirem online, diga com leveza que a grande maioria dos alunos prefere vir, porque gosta de conhecer onde vai estudar, a estrutura e o palco, e ofereça 2 horários presenciais.',
