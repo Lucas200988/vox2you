@@ -4,6 +4,7 @@ import type { MemorySnapshot } from './types.js'
 import { NotFoundError } from '../errors.js'
 import { countObjectionAttempts } from '../handoff/rules.js'
 import { budgetHistory } from './budget.js'
+import { joinBubbles } from './pacing.js'
 import type { LLMProvider } from '../providers/llm.js'
 import { PromptRegistry } from '../prompts/registry.js'
 
@@ -45,7 +46,8 @@ export async function loadMemory(
       db.message.findMany({
         where: { conversationId },
         orderBy: { createdAt: 'desc' },
-        take: recentLimit,
+        // a reply may have gone out as two messages: room for them, joined again below
+        take: recentLimit + Math.ceil(recentLimit / 2),
         select: {
           id: true,
           direction: true,
@@ -54,6 +56,7 @@ export async function loadMemory(
           transcript: true,
           type: true,
           createdAt: true,
+          agentRunId: true,
           agentRun: { select: { decision: true } },
         },
       }),
@@ -139,13 +142,16 @@ export async function loadMemory(
       unitId: conversation.unitId,
       leadId: conversation.leadId,
     },
-    recent: recent
-      .reverse()
+    // one entry per reply: what the agent sent as two messages reads as one turn again
+    recent: joinBubbles(
+      recent.reverse().map((m) => ({ ...m, text: m.text ?? m.transcript ?? `[${m.type}]` })),
+    )
+      .slice(-recentLimit)
       .map((m) => ({
         id: m.id,
         direction: m.direction as 'inbound' | 'outbound',
         authorType: m.authorType,
-        text: m.text ?? m.transcript ?? `[${m.type}]`,
+        text: m.text,
         createdAt: m.createdAt,
         handoff: m.authorType === 'agent' && m.agentRun?.decision === 'handoff',
       })),

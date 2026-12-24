@@ -4,6 +4,7 @@ import {
   ExtractionSchema,
   GenerationSchema,
   ValidationResultSchema,
+  addBusinessMinutes,
   detectOptOut,
   formatInZone,
   isWithinRules,
@@ -32,7 +33,11 @@ import { ConversationService } from '../crm/conversation-service.js'
 import { LeadService } from '../crm/lead-service.js'
 import { emitEvent } from '../events/outbox.js'
 import { FollowUpService, loadFollowUpPolicy } from '../followup/service.js'
-import { isInWindowScenario, planFollowUp } from '../followup/planner.js'
+import {
+  CALL_TASK_AFTER_BUSINESS_MINUTES,
+  isInWindowScenario,
+  planFollowUp,
+} from '../followup/planner.js'
 import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
 import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
 import {
@@ -52,6 +57,8 @@ import {
   tierAccess,
   tierHints,
 } from './price-tiers.js'
+import { adHint, loadAdContext, openingHint } from './opening.js'
+import { splitBubbles, typingMs } from './pacing.js'
 import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
 import {
   PAYMENT_LINK_BY_TEAM,
@@ -122,6 +129,8 @@ export class AgentOrchestrator {
       await this.step(ctx, 'normalize', async () => this.normalize(ctx))
       const gated = await this.step(ctx, 'gate', async () => this.gate(ctx))
       if (!gated) {
+        // a person reacts to a first message before typing the answer
+        await this.reactToFirstMessage(ctx)
         await this.step(ctx, 'classify', async () => this.classify(ctx))
         const c = ctx.classification!
         const shouldExtract =
@@ -350,6 +359,11 @@ export class AgentOrchestrator {
       settings.salesMode,
     )
     const memory = await loadMemory(db, input.conversationId)
+    // only a contact that came from an ad has one to look up
+    const ad =
+      memory.contact.source === 'click_to_whatsapp'
+        ? await loadAdContext(db, memory.contact.id).catch(() => null)
+        : null
     const runId = newId()
     await db.agentRun.create({
       data: {
@@ -388,6 +402,7 @@ export class AgentOrchestrator {
       promptVersions: {},
       text: input.text,
       memory,
+      ad,
       classification: null,
       extraction: null,
       catalog: null,
@@ -884,8 +899,16 @@ export class AgentOrchestrator {
       ctx.slots
         ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato, também na primeira visita: reschedule_appointment só vale para quem já tem visita agendada. Nunca diga que reservou, agendou ou confirmou um horário sem incluir essa ação na mesma resposta. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
         : '',
-      ctx.memory.inboundCount <= 1
-        ? 'Primeira mensagem da pessoa: acolha, responda e faça uma pergunta de descoberta leve.'
+      adHint(ctx.ad ?? null),
+      // nobody has answered this person yet (whether they wrote one message or three in a row)
+      ctx.memory.outboundCount === 0
+        ? openingHint({
+            agentName: ctx.settings.agentName,
+            unitName: unitDisplayName(ctx.unit.name),
+            firstName: ctx.memory.contact.firstName,
+            ad: ctx.ad ?? null,
+            direct: DIRECT_INTENTS.has(c.intent),
+          })
         : '',
       ...hints,
     ].filter(Boolean)
@@ -950,7 +973,8 @@ export class AgentOrchestrator {
           : objectionHint(ctx.objection.attempt, ctx.objection.limit),
       )
     const inbound = await this.inboundMessage(ctx)
-    if (ctx.settings.reactions && inbound?.providerMessageId) hints.push(REACTION_HINT)
+    if (ctx.settings.reactions && inbound?.providerMessageId && !ctx.reacted)
+      hints.push(REACTION_HINT)
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
     if (justHandedBack(ctx.memory.recent)) hints.push(HANDED_BACK_HINT)
     if (ctx.catalog && ctx.tiers) hints.push(...tierHints(ctx.catalog, ctx.tiers))
@@ -973,6 +997,7 @@ export class AgentOrchestrator {
         target: replyTarget(ctx.settings.maxReplyChars),
         max: ctx.settings.maxReplyChars,
         closer,
+        twoMessages: ctx.settings.humanPacing,
       }),
     )
     const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
@@ -1716,6 +1741,8 @@ export class AgentOrchestrator {
 
   /** Emoji on the customer's message, before the reply. Best effort: never blocks the answer. */
   private async sendReaction(ctx: AgentContext, messaging: MessagingProvider, to: string) {
+    // the first message already got its reaction, before the answer was written
+    if (ctx.reacted) return
     const emoji = ctx.settings.reactions ? firstEmoji(ctx.generation?.reaction) : null
     const inbound = await this.inboundMessage(ctx)
     if (!emoji || !inbound?.providerMessageId || !messaging.sendReaction) return
@@ -1724,29 +1751,36 @@ export class AgentOrchestrator {
       .catch((err) => this.deps.logger.warn({ err }, 'reaction failed'))
   }
 
-  private async send(ctx: AgentContext): Promise<string | null> {
-    if (!ctx.finalReply || ctx.decision === 'silent') return null
+  /**
+   * The customer's very first message gets a reaction at once, as a person does before typing the
+   * answer. Best effort, and the only reaction of this run.
+   */
+  private async reactToFirstMessage(ctx: AgentContext) {
+    const { settings, input } = ctx
+    if (!settings.humanPacing || !settings.reactions) return
+    if (input.dryRun || input.kind === 'playground' || ctx.memory.outboundCount > 0) return
+    try {
+      const inbound = await this.inboundMessage(ctx)
+      if (!inbound?.providerMessageId) return
+      const { messaging, to } = await this.outboundChannel(ctx)
+      if (!messaging.sendReaction) return
+      await messaging.sendReaction({
+        to,
+        providerMessageId: inbound.providerMessageId,
+        emoji: FIRST_MESSAGE_REACTION,
+      })
+      ctx.reacted = true
+    } catch (err) {
+      this.deps.logger.warn({ err }, 'first message reaction failed')
+    }
+  }
+
+  /** The channel this conversation runs on, and the customer's address there. */
+  private async outboundChannel(
+    ctx: AgentContext,
+  ): Promise<{ messaging: MessagingProvider; to: string }> {
     const { db, providers } = this.deps
     const m = ctx.memory
-    if (
-      !isSessionWindowOpen(m.conversation.channelKind, m.conversation.lastInboundAt ?? new Date())
-    ) {
-      ctx.decision = 'template_required'
-      ctx.decisionReason = 'session_window_closed'
-      return null
-    }
-    const tctx = agentContext(ctx.input.tenantId)
-    const conversations = new ConversationService(db)
-    const { message } = await db.$transaction((tx) =>
-      conversations.appendMessage(tx, tctx, ctx.input.conversationId, {
-        direction: 'outbound',
-        type: 'text',
-        authorType: 'agent',
-        text: ctx.finalReply,
-        status: 'queued',
-        agentRunId: ctx.runId,
-      }),
-    )
     const identity = await db.contactIdentity.findFirst({
       where: { contactId: m.contact.id, channel: m.conversation.channelKind },
     })
@@ -1759,18 +1793,59 @@ export class AgentOrchestrator {
             config: channel.config,
           })
         : providers.messaging
+    return { messaging, to: identity?.externalId ?? (m.contact.phone ?? '').replace(/^\+/, '') }
+  }
+
+  private async send(ctx: AgentContext): Promise<string | null> {
+    if (!ctx.finalReply || ctx.decision === 'silent') return null
+    const { db } = this.deps
+    const m = ctx.memory
+    if (
+      !isSessionWindowOpen(m.conversation.channelKind, m.conversation.lastInboundAt ?? new Date())
+    ) {
+      ctx.decision = 'template_required'
+      ctx.decisionReason = 'session_window_closed'
+      return null
+    }
+    const tctx = agentContext(ctx.input.tenantId)
+    const conversations = new ConversationService(db)
+    const reply = ctx.finalReply
+    const paced = ctx.settings.humanPacing
+    const voice = this.voiceWanted(ctx, await this.inboundMessage(ctx))
+    // A reply the agent wrote goes out as a person sends it: in two short messages. Fixed texts
+    // (hand-off, out of hours, opt-out) and a voice reply stay whole.
+    const bubbles =
+      paced && !voice && ctx.generation && ctx.decision === 'reply' ? splitBubbles(reply) : [reply]
+    const append = (text: string) =>
+      db.$transaction((tx) =>
+        conversations.appendMessage(tx, tctx, ctx.input.conversationId, {
+          direction: 'outbound',
+          type: 'text',
+          authorType: 'agent',
+          text,
+          status: 'queued',
+          agentRunId: ctx.runId,
+        }),
+      )
+    let { message } = await append(bubbles[0] ?? reply)
+    const { messaging, to } = await this.outboundChannel(ctx)
     try {
-      const to = identity?.externalId ?? (m.contact.phone ?? '').replace(/^\+/, '')
       await this.sendReaction(ctx, messaging, to)
-      const spoke =
-        this.voiceWanted(ctx, await this.inboundMessage(ctx)) &&
-        (await this.sendVoiceReply(ctx, messaging, to, message.id))
+      const spoke = voice && (await this.sendVoiceReply(ctx, messaging, to, message.id))
       if (!spoke) {
-        const sent = await messaging.sendText({ to, text: ctx.finalReply })
-        await db.message.update({
-          where: { id: message.id },
-          data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
-        })
+        for (const [i, text] of (bubbles.length ? bubbles : [reply]).entries()) {
+          // each message has its own row, created when its turn comes: the CRM shows them in order
+          if (i > 0) ({ message } = await append(text))
+          const sent = await messaging.sendText({
+            to,
+            text,
+            ...(paced ? { typingMs: typingMs(text) } : {}),
+          })
+          await db.message.update({
+            where: { id: message.id },
+            data: { status: 'sent', sentAt: new Date(), providerMessageId: sent.providerMessageId },
+          })
+        }
       }
       if (ctx.sendVisitLocation) await this.sendUnitLocation(ctx, messaging, to)
     } catch (err) {
@@ -2036,6 +2111,10 @@ export class AgentOrchestrator {
         // this one are chained by the follow-up executor
         attemptsSoFar: 0,
         policy,
+        // this reply is the first thing the person hears from us: whoever has just arrived is
+        // still around, so the nudge comes sooner
+        firstContact: m.outboundCount === 0,
+        seed: leadId,
       })
       let followUpAt: Date | null = null
       if (!isDry) {
@@ -2063,6 +2142,28 @@ export class AgentOrchestrator {
               : null,
           })
           followUpAt = fu?.scheduledAt ?? null
+        }
+        // someone who clicked an ad and stays quiet after the first reply gets a call from a
+        // consultant within one business hour, not only when the 24h window has closed
+        if (
+          ctx.ad &&
+          m.outboundCount === 0 &&
+          ctx.decision === 'reply' &&
+          ctx.input.kind !== 'playground' &&
+          plan.schedule
+        ) {
+          await FollowUpService.scheduleCallTaskTx(tx, tctx, {
+            leadId,
+            conversationId: ctx.input.conversationId,
+            scheduledAt: addBusinessMinutes(
+              new Date(),
+              CALL_TASK_AFTER_BUSINESS_MINUTES,
+              ctx.unit.timezone,
+              ctx.settings.businessHours,
+            ),
+            reason: 'ad_lead:first_reply_unanswered',
+            goal: ctx.ad.headline ? `Anúncio: ${ctx.ad.headline}` : undefined,
+          })
         }
       } else {
         followUpAt = plan.schedule ? (plan.scheduledAt ?? null) : null
@@ -2260,6 +2361,9 @@ export function objectionHint(attempt: number, limit: number): string {
         : 'Mude o ângulo, não repita o argumento anterior: ligue a visita ao que a própria pessoa contou ("você mesmo comentou que…"), mostre que o risco é zero (sem custo, sem compromisso de matrícula, rápido, no horário que ela escolher) e ofereça 2 horários diferentes dos já recusados.'
   return `${head} ${step}`
 }
+
+/** On the customer's first message, before the reply is written */
+const FIRST_MESSAGE_REACTION = '❤️'
 
 const REACTION_HINT =
   'REAÇÃO (opcional): você pode preencher o campo "reaction" com UM único emoji para reagir à última mensagem do cliente, como uma pessoa faria no WhatsApp. Use só quando for natural: ele agradece (🙏 ou ❤️), conta uma conquista ou boa notícia (👏 ou 🎉), confirma presença ou horário (👍), manda uma foto simpática (😍). Na maioria das mensagens, deixe o campo vazio. Nunca reaja com emoji alegre a reclamação, dúvida séria, problema ou assunto triste. A reação não substitui a resposta.'

@@ -33,6 +33,7 @@ interface Dashboard {
     avgResponseSec: number | null
     followUps: Record<string, number>
     followUpReplyRate: number | null
+    firstReply?: AnswerRate & { ad: AnswerRate; organic: AnswerRate }
     optOuts: number
     medianHoursToQualify: number | null
     medianHoursToVisit: number | null
@@ -52,7 +53,16 @@ interface Dashboard {
   }
 }
 
+/** How many people wrote again after the first reply they got */
+interface AnswerRate {
+  total: number
+  answered: number
+  rate: number | null
+}
+
 const pct = (v: number) => `${Math.round(v * 100)}%`
+const answered = (r: AnswerRate | undefined) =>
+  !r || r.rate === null ? '—' : `${pct(r.rate)} (${r.answered} de ${r.total})`
 const hours = (v: number | null) =>
   v === null
     ? '—'
@@ -263,6 +273,12 @@ export default function AnalyticsPage() {
                 <dd className={v!.abandonmentRate > 0.4 ? 'text-red-600' : ''}>
                   {pct(v!.abandonmentRate)}
                 </dd>
+                <dt className="text-muted">Responderam à 1ª mensagem do agente</dt>
+                <dd>{answered(v!.firstReply)}</dd>
+                <dt className="pl-3 text-muted">vindos de anúncio</dt>
+                <dd>{answered(v!.firstReply?.ad)}</dd>
+                <dt className="pl-3 text-muted">demais origens</dt>
+                <dd>{answered(v!.firstReply?.organic)}</dd>
                 <dt className="text-muted">Follow-ups respondidos</dt>
                 <dd>{v!.followUpReplyRate === null ? '—' : pct(v!.followUpReplyRate)}</dd>
                 <dt className="text-muted">Opt-outs</dt>

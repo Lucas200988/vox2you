@@ -3,7 +3,7 @@ import { isQuietHours, nextAllowedTime } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import type { TenantContext } from '../tenant/context.js'
 import { ConsentService } from '../crm/consent-service.js'
-import { fitInWindow } from './planner.js'
+import { CALL_TASK_SCENARIO, fitInWindow, spreadAfterQuietHours } from './planner.js'
 
 export interface FollowUpPolicyResolved {
   maxPerWeek: number
@@ -65,10 +65,13 @@ export class FollowUpService {
         at = notBefore
         if (isQuietHours(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)) at = nextAllowedTime(at, params.timezone, params.policy.quietHoursStart, params.policy.quietHoursEnd)
       }
+      // held back by quiet hours: each lead gets its own minute of the morning, not all the first one
+      at = spreadAfterQuietHours({ at, timezone: params.timezone, quietHoursEnd: params.policy.quietHoursEnd, seed: params.leadId, deadline: params.fitWindowUntil ?? null })
     }
     const attempts = await tx.followUp.count({ where: { leadId: params.leadId, status: 'sent' } })
 
-    await tx.followUp.updateMany({ where: { leadId: params.leadId, status: 'scheduled' }, data: { status: 'cancelled', skipReason: 'replaced' } })
+    // the task to call an ad lead runs beside the automatic touches: a new touch does not replace it
+    await tx.followUp.updateMany({ where: { leadId: params.leadId, status: 'scheduled', OR: [{ scenario: null }, { scenario: { not: CALL_TASK_SCENARIO } }] }, data: { status: 'cancelled', skipReason: 'replaced' } })
     const fu = await tx.followUp.create({
       data: {
         tenantId: ctx.tenantId,
@@ -86,6 +89,29 @@ export class FollowUpService {
     await tx.lead.update({ where: { id: params.leadId }, data: { nextFollowupAt: at, nextFollowupReason: params.reason } })
     await emitEvent(tx, { type: 'followup.scheduled', tenantId: ctx.tenantId, unitId: params.unitId, aggregateType: 'lead', aggregateId: params.leadId, payload: { followUpId: fu.id, scheduledAt: at, reason: params.reason, scenario: params.scenario }, actor: ctx.actor })
     return fu
+  }
+
+  /**
+   * A lead that came from an ad and stays quiet after the first reply gets a call from a consultant:
+   * this row becomes that task when it falls due. It sends nothing to the customer, does not count
+   * as a touch, and is cancelled like any other pending follow-up when the customer writes.
+   */
+  static async scheduleCallTaskTx(tx: DbTx, ctx: TenantContext, params: { leadId: string; conversationId: string; scheduledAt: Date; reason: string; goal?: string }) {
+    const pending = await tx.followUp.findFirst({ where: { leadId: params.leadId, scenario: CALL_TASK_SCENARIO, status: 'scheduled' }, select: { id: true } })
+    if (pending) return null
+    return tx.followUp.create({
+      data: {
+        tenantId: ctx.tenantId,
+        leadId: params.leadId,
+        conversationId: params.conversationId,
+        scheduledAt: params.scheduledAt,
+        reason: params.reason,
+        goal: params.goal ?? null,
+        scenario: CALL_TASK_SCENARIO,
+        strategy: 'task_for_human',
+        createdBy: ctx.actor,
+      },
+    })
   }
 
   /** The customer replied: pending follow-ups are no longer needed. */

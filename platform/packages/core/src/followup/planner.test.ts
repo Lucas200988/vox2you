@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Classification } from '@vox/shared'
-import { fitInWindow, followUpDirectives, isInWindowScenario, planFollowUp } from './planner.js'
+import { fitInWindow, followUpDirectives, isInWindowScenario, pickVisitSlots, planFollowUp, spreadAfterQuietHours, wroteLastNight } from './planner.js'
 import { sessionWindowDeadline } from '../window/policy.js'
 
 const c = (over: Partial<Classification> = {}): Classification => ({ intent: 'info_request', secondaryIntents: [], sentiment: 'neutral', urgency: 'low', signals: [], profileType: 'unknown', needsKnowledge: false, needsCatalog: false, needsCalendar: false, requestsHuman: false, isEmotional: false, mentionsProducts: [], confidence: 0.9, ...over })
@@ -44,6 +44,76 @@ describe('planFollowUp', () => {
   it('uses agent-requested delay when provided', () => {
     const p = planFollowUp({ ...base, classification: c(), agentRequested: { hours: 5, reason: 'x' } })
     expect(p.scheduledAt!.getTime() - now.getTime()).toBe(5 * 36e5)
+  })
+  it('nudges sooner when the silence comes right after the first reply', () => {
+    const first = planFollowUp({ ...base, classification: c(), firstContact: true })
+    expect(first.scenario).toBe('first_contact')
+    expect(isInWindowScenario(first.scenario)).toBe(true)
+    expect(first.scheduledAt!.getTime() - now.getTime()).toBe(36e5)
+    // a specific scenario keeps its goal, at the first contact's pace
+    const price = planFollowUp({ ...base, classification: c({ intent: 'price_request' }), firstContact: true })
+    expect(price.scenario).toBe('price_then_silence')
+    expect(price.scheduledAt!.getTime() - now.getTime()).toBe(36e5)
+    // "me chama depois" is the customer's own pace, first contact or not
+    const later = planFollowUp({ ...base, classification: c({ intent: 'objection', signals: ['later'] }), firstContact: true })
+    expect(later.scheduledAt!.getTime() - now.getTime()).toBe(72 * 36e5)
+  })
+  it('gives each lead its own minute, always the same for that lead', () => {
+    const at = (seed: string) => planFollowUp({ ...base, classification: c(), seed }).scheduledAt!.getTime() - now.getTime()
+    const offsets = ['lead-a', 'lead-b', 'lead-c', 'lead-d', 'lead-e'].map(at)
+    expect(new Set(offsets).size).toBeGreaterThan(3)
+    for (const o of offsets) {
+      expect(o).toBeGreaterThanOrEqual(3 * 36e5 * 0.85)
+      expect(o).toBeLessThanOrEqual(3 * 36e5 * 1.25)
+    }
+    expect(at('lead-a')).toBe(at('lead-a'))
+  })
+})
+
+describe('spreadAfterQuietHours', () => {
+  const tz = { timezone: 'America/Cuiaba', quietHoursEnd: '08:00' }
+  it('moves a touch held until the end of quiet hours to a minute of its own', () => {
+    const eight = new Date('2026-12-22T12:00:00Z') // 08:00 local
+    const minutes = ['lead-a', 'lead-b', 'lead-c', 'lead-d'].map((seed) => (spreadAfterQuietHours({ at: eight, seed, ...tz }).getTime() - eight.getTime()) / 60000)
+    for (const m of minutes) {
+      expect(m).toBeGreaterThanOrEqual(8)
+      expect(m).toBeLessThan(90)
+    }
+    expect(new Set(minutes).size).toBeGreaterThan(2)
+  })
+  it('leaves any other time, and a touch with no room before the deadline, where it was', () => {
+    const noon = new Date('2026-12-22T16:00:00Z')
+    expect(spreadAfterQuietHours({ at: noon, seed: 'lead-a', ...tz })).toBe(noon)
+    const eight = new Date('2026-12-22T12:00:00Z')
+    expect(spreadAfterQuietHours({ at: eight, seed: 'lead-a', deadline: new Date('2026-12-22T12:05:00Z'), ...tz })).toBe(eight)
+  })
+})
+
+describe('pickVisitSlots', () => {
+  const tz = 'America/Cuiaba'
+  const at = new Date('2026-12-21T13:00:00Z') // Monday 09:00 local
+  const slot = (iso: string) => ({ start: new Date(iso) })
+  it('offers a time with room to get there and a real alternative on another day', () => {
+    const picked = pickVisitSlots([slot('2026-12-21T14:00:00Z'), slot('2026-12-21T18:00:00Z'), slot('2026-12-21T19:00:00Z'), slot('2026-12-22T14:00:00Z')], tz, at)
+    expect(picked.map((s) => s.start.toISOString())).toEqual(['2026-12-21T18:00:00.000Z', '2026-12-22T14:00:00.000Z'])
+  })
+  it('falls back to the same day, hours apart, and to a single time', () => {
+    const sameDay = pickVisitSlots([slot('2026-12-21T16:00:00Z'), slot('2026-12-21T17:00:00Z'), slot('2026-12-21T20:00:00Z')], tz, at)
+    expect(sameDay.map((s) => s.start.toISOString())).toEqual(['2026-12-21T16:00:00.000Z', '2026-12-21T20:00:00.000Z'])
+    expect(pickVisitSlots([slot('2026-12-21T16:00:00Z'), slot('2026-12-21T17:00:00Z')], tz, at)).toHaveLength(1)
+    expect(pickVisitSlots([slot('2026-12-21T13:30:00Z')], tz, at)).toEqual([])
+  })
+})
+
+describe('wroteLastNight', () => {
+  const tz = 'America/Cuiaba'
+  it('is true only for an evening message answered on a later day', () => {
+    // wrote 22:10 local, touch at 08:20 the next morning
+    expect(wroteLastNight(new Date('2026-12-22T02:10:00Z'), new Date('2026-12-22T12:20:00Z'), tz)).toBe(true)
+    // wrote 10:00 local, touch the same afternoon
+    expect(wroteLastNight(new Date('2026-12-21T14:00:00Z'), new Date('2026-12-21T17:00:00Z'), tz)).toBe(false)
+    // wrote 19:00 local, touch 20:00 the same evening
+    expect(wroteLastNight(new Date('2026-12-21T23:00:00Z'), new Date('2026-12-22T00:00:00Z'), tz)).toBe(false)
   })
 })
 
@@ -91,5 +161,31 @@ describe('followUpDirectives', () => {
     expect(d).not.toContain('deixe a porta aberta')
     expect(d).not.toContain('Nunca cite preço')
     expect(d).not.toContain('Já foi enviado')
+  })
+  it('makes the first touch an answer to the quoted message', () => {
+    const d = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: true, quoting: true, owed: true, firstName: 'Ana', overnight: true })
+    expect(d).toContain('citada acima da sua')
+    expect(d).toContain('(Ana)')
+    expect(d).toContain('fiquei te devendo essa resposta')
+    expect(d).toContain('ontem à noite')
+    // without real times, the SDR still asks for the period of the day
+    expect(d).toContain('pergunte qual período')
+    const plain = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: false })
+    expect(plain).not.toContain('citada acima da sua')
+    expect(plain).not.toContain('fiquei te devendo')
+  })
+  it('closes with two real times and a photo of the unit when there are any', () => {
+    const d = followUpDirectives({ touch: 2, closing: true, previous: [], sdr: true, slots: ['terça-feira 22/12 às 10:00', 'quarta-feira 23/12 às 18:00', 'quinta-feira 24/12 às 09:00'], media: { kind: 'image', description: 'Sala de aula da unidade' } })
+    expect(d).toContain('terça-feira 22/12 às 10:00 ou quarta-feira 23/12 às 18:00')
+    expect(d).not.toContain('quinta-feira 24/12')
+    expect(d).toContain('legenda de uma foto real da unidade')
+    expect(d).toContain('Sala de aula da unidade')
+    expect(d).toContain('Só cite os horários informados')
+    expect(d).not.toContain('deixe a porta aberta')
+    expect(d).not.toContain('pergunte qual período')
+    // the first touch never offers times or a photo
+    const nudge = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: true, slots: ['terça-feira 22/12 às 10:00'], media: { kind: 'video' } })
+    expect(nudge).not.toContain('22/12')
+    expect(nudge).not.toContain('legenda')
   })
 })

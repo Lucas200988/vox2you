@@ -47,6 +47,18 @@ describe.skipIf(!RUN)('API', () => {
       channelExternalId: 'api-mock-phone',
     })
     unitId = seed.unitId
+    // one message per reply, as these scenarios count them: the delivery in two messages has its
+    // own integration test
+    for (const row of await db.agentSettings.findMany({
+      where: { unitId },
+      select: { profile: true, extra: true },
+    }))
+      await db.agentSettings.update({
+        where: { unitId_profile: { unitId, profile: row.profile } },
+        data: {
+          extra: { ...((row.extra as Record<string, unknown> | null) ?? {}), humanPacing: false },
+        },
+      })
     const fakeQueue = {
       add: async (...args: unknown[]) => added.push(args),
       addBulk: async () => [],
@@ -568,6 +580,51 @@ describe.skipIf(!RUN)('API', () => {
     const closed = await app.inject({ method: 'POST', url, headers: h, payload: late })
     expect(closed.statusCode, closed.body).toBe(422)
     expect(closed.json().error).toBe('session_window_closed')
+  })
+
+  it('keeps the photos and videos of the unit that the agent sends in its last touch', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const url = `/api/v1/units/${unitId}/media`
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60, 1)])
+    const form = new FormData()
+    form.append('description', 'Sala de aula da unidade')
+    form.append('file', new Blob([jpg], { type: 'image/jpeg' }), 'sala.jpg')
+    const added = await app.inject({ method: 'POST', url, headers: h, payload: form })
+    expect(added.statusCode, added.body).toBe(200)
+    const item = added.json().item as { id: string; storageKey?: string }
+    expect(item).toMatchObject({
+      kind: 'image',
+      mimeType: 'image/jpeg',
+      fileName: 'sala.jpg',
+      sizeBytes: jpg.length,
+      description: 'Sala de aula da unidade',
+    })
+    expect(item.storageKey).toBeUndefined()
+
+    const list = await app.inject({ method: 'GET', url, headers: h })
+    expect(list.statusCode, list.body).toBe(200)
+    expect((list.json().items as Array<{ id: string }>).map((m) => m.id)).toContain(item.id)
+
+    const file = await app.inject({ method: 'GET', url: `${url}/${item.id}/file`, headers: h })
+    expect(file.statusCode, file.body).toBe(200)
+    expect(file.headers['content-type']).toBe('image/jpeg')
+    expect(file.headers['content-security-policy']).toBe('sandbox')
+    expect(file.rawPayload.equals(jpg)).toBe(true)
+    expect((await app.inject({ method: 'GET', url: `${url}/${item.id}/file` })).statusCode).toBe(
+      401,
+    )
+
+    // only what WhatsApp shows as a photo or plays as a video
+    const pdf = new FormData()
+    pdf.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'a.pdf')
+    const refused = await app.inject({ method: 'POST', url, headers: h, payload: pdf })
+    expect(refused.statusCode, refused.body).toBe(400)
+
+    const removed = await app.inject({ method: 'DELETE', url: `${url}/${item.id}`, headers: h })
+    expect(removed.statusCode, removed.body).toBe(200)
+    expect(
+      (await app.inject({ method: 'GET', url: `${url}/${item.id}/file`, headers: h })).statusCode,
+    ).toBe(404)
   })
 
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {

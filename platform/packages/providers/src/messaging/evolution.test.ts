@@ -258,6 +258,74 @@ describe('EvolutionProvider', () => {
     expect(body.delay).toBeGreaterThan(0)
   })
 
+  it('shows "typing…" for as long as the caller asks and quotes the message it replies to', async () => {
+    const f = fakeFetch([{ body: { key: { id: 'A' } } }, { body: { key: { id: 'B' } } }])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+      minSendIntervalMs: 0,
+    })
+    await p.sendText({
+      to: '+5565999998888',
+      text: 'Fiquei te devendo essa resposta',
+      typingMs: 9000.4,
+      replyToProviderMessageId: '3EB0LEAD',
+      replyToText: 'Quero saber mais',
+    })
+    const body = JSON.parse(String(f.calls[0]!.init.body)) as Record<string, unknown>
+    expect(body['delay']).toBe(9000)
+    expect(body['quoted']).toEqual({
+      key: { id: '3EB0LEAD', remoteJid: '5565999998888@s.whatsapp.net', fromMe: false },
+      message: { conversation: 'Quero saber mais' },
+    })
+    // the request stays open while "typing…" shows: never longer than 20 s, and no quote unasked
+    await p.sendText({ to: '+5565999998888', text: 'Oi', typingMs: 90000 })
+    const second = JSON.parse(String(f.calls[1]!.init.body)) as Record<string, unknown>
+    expect(second['delay']).toBe(20000)
+    expect(second['quoted']).toBeUndefined()
+  })
+
+  it('sends the text without the quote when the gateway refuses the quote', async () => {
+    const f = fakeFetch([
+      { status: 400, body: { response: { message: ['quoted: formato inválido'] } } },
+      { body: { key: { id: 'B' } } },
+    ])
+    const p = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: f.impl,
+      minSendIntervalMs: 0,
+    })
+    const sent = await p.sendText({
+      to: '+5565999998888',
+      text: 'Fiquei te devendo essa resposta',
+      replyToProviderMessageId: '3EB0LEAD',
+      replyToText: 'Quero saber mais',
+    })
+    expect(sent.providerMessageId).toBe('B')
+    expect(f.calls).toHaveLength(2)
+    const retry = JSON.parse(String(f.calls[1]!.init.body)) as Record<string, unknown>
+    expect(retry['quoted']).toBeUndefined()
+    expect(retry['text']).toBe('Fiquei te devendo essa resposta')
+
+    // any other failure is not tried again: the message may already have gone out
+    const down = fakeFetch([{ status: 500, body: {} }, { body: { key: { id: 'C' } } }])
+    const q = new EvolutionProvider({
+      baseUrl: 'http://evo',
+      apiKey: 'k',
+      instance: 'vox-1',
+      fetchImpl: down.impl,
+      minSendIntervalMs: 0,
+    })
+    await expect(
+      q.sendText({ to: '+5565999998888', text: 'Oi', replyToProviderMessageId: '3EB0LEAD' }),
+    ).rejects.toThrow()
+    expect(down.calls).toHaveLength(1)
+  })
+
   it('sends to LID contacts by JID and renders buttons as numbered text', async () => {
     const f = fakeFetch([{ body: { key: { id: 'A' } } }])
     const p = new EvolutionProvider({
