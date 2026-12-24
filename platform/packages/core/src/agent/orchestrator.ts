@@ -5,11 +5,13 @@ import {
   GenerationSchema,
   ValidationResultSchema,
   addBusinessMinutes,
+  addDays,
   detectOptOut,
   formatInZone,
   isWithinRules,
   newId,
   normalizeWhitespace,
+  toZoned,
   wrapUntrusted,
   type AgentAction,
   type Classification,
@@ -38,7 +40,8 @@ import {
   isInWindowScenario,
   planFollowUp,
 } from '../followup/planner.js'
-import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
+import { RETURN_PROMISED_TASK, bookingQuestion, claimsBooking, promisesReturn, resolveClaimedSlot } from './booking-claim.js'
+import { AGENDA_DAYS, agendaGuide, offerSlots, wantedTime } from './slot-offer.js'
 import { budgetStep, budgetStepOf, withBudgetStep } from './budget.js'
 import {
   COURSE_OVERVIEW_MAX_CHARS,
@@ -98,6 +101,7 @@ import {
   visitConfirmationText,
 } from './visit-info.js'
 import { instagramUrl, readUnitInstagram } from '../settings/unit-instagram.js'
+import { closedBetween, readUnitClosedDates } from '../settings/unit-closed-dates.js'
 
 const COMMERCIAL_INTENTS = new Set([
   'info_request',
@@ -290,7 +294,7 @@ export class AgentOrchestrator {
           score: k.score,
         })),
         catalogUsed: !!ctx.catalog,
-        slots: ctx.slots,
+        slots: ctx.slotOffer?.picks ?? ctx.slots,
         steps: ctx.steps,
         usage: ctx.usage,
         latencyMs,
@@ -411,6 +415,7 @@ export class AgentOrchestrator {
         ...unitData,
         visitDurationMin: calendar?.slotDurationMin ?? null,
         instagramUrl: instagram ? instagramUrl(instagram) : null,
+        closedDates: readUnitClosedDates(unitSettings),
       },
       salesBrain: brain,
       salesBrainVersion: version,
@@ -424,6 +429,7 @@ export class AgentOrchestrator {
       knowledge: [],
       retrievalConfidence: 0,
       slots: null,
+      slotOffer: null,
       generation: null,
       validation: null,
       finalReply: null,
@@ -861,10 +867,45 @@ export class AgentOrchestrator {
     // Both modes can invite to the visit at any point (the closer when the lead wants to see the
     // school before deciding), so slots are always on hand (cheap: internal calendar / cached).
     void c
-    const sdr = ctx.settings.salesMode === 'sdr'
-    const slots = await tools.getAvailableSlots({ days: sdr ? 5 : 7 })
-    ctx.toolCalls.push({ ...slots, output: slots.output?.map((s) => s.start.toISOString()) })
+    const timezone = ctx.unit.timezone
+    // to the end of the last day, so that no day of the window comes cut short
+    const until = toZoned(addDays(new Date(), AGENDA_DAYS), timezone).endOf('day')
+    const slots = await tools.getAvailableSlots({ toIso: until.toJSDate().toISOString() })
     ctx.slots = slots.output ?? []
+    // The day and the time the person asked for lead the times offered ("amanhã" counts from the
+    // day it was written); the nearest times alone would hide every other day of the calendar
+    const asked = ctx.memory.recent
+      .filter((m) => m.direction === 'inbound')
+      .slice(-4)
+      .map((m) => ({ text: m.text, at: m.createdAt }))
+    const wanted = wantedTime([...asked, { text: ctx.text, at: new Date() }], timezone)
+    // a day asked for beyond the window is looked up as well, so it is booked like any other
+    const windowEnd = until.toISODate() ?? ''
+    const reach = toZoned(addDays(new Date(), 60), timezone).toISODate() ?? ''
+    for (const day of wanted.days.filter((d) => d > windowEnd && d <= reach).slice(0, 2)) {
+      const fromIso = toZoned(new Date(`${day}T12:00:00Z`), timezone).startOf('day').toJSDate().toISOString()
+      const extra = await tools.getAvailableSlots({ fromIso, days: 1 })
+      ctx.slots.push(...(extra.output ?? []))
+    }
+    ctx.slotOffer = { wanted, picks: offerSlots(ctx.slots, timezone, wanted) }
+    // the audit keeps the times the agent was shown first, not the hundreds of the whole window
+    ctx.toolCalls.push({ ...slots, output: ctx.slotOffer.picks.map((s) => s.start.toISOString()) })
+  }
+
+  /** The calendar as the agent reads it: the times to offer first, then every open day. */
+  private slotsBlock(ctx: AgentContext): string {
+    const timezone = ctx.unit.timezone
+    const all = ctx.slots ?? []
+    const picks = ctx.slotOffer?.picks ?? all.slice(0, 8)
+    const today = toZoned(new Date(), timezone).toISODate() ?? ''
+    const windowEnd = toZoned(addDays(new Date(), AGENDA_DAYS), timezone).toISODate() ?? ''
+    const guide = agendaGuide({
+      slots: all,
+      timezone,
+      wanted: ctx.slotOffer?.wanted ?? null,
+      closed: closedBetween(ctx.unit.closedDates, today, windowEnd),
+    })
+    return `Horários disponíveis (ofereça primeiro estes; para agendar, use a ação book_appointment com o iso exato, também na primeira visita: reschedule_appointment só vale para quem já tem visita agendada. Nunca diga que reservou, agendou ou confirmou um horário sem incluir essa ação na mesma resposta. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(picks, timezone, picks.length)}${guide ? `\n${guide}` : ''}`
   }
 
   /**
@@ -939,9 +980,7 @@ export class AgentOrchestrator {
         ? `VISITA JÁ AGENDADA: ${formatInZone(ctx.memory.upcomingAppointment.startsAt, ctx.unit.timezone, "EEEE dd/MM 'às' HH:mm")} (iso: ${ctx.memory.upcomingAppointment.startsAt.toISOString()}). Se a pessoa quiser mudar o horário, ofereça opções da lista de horários disponíveis e use a ação reschedule_appointment com o iso exato do novo horário. Se quiser cancelar, use cancel_appointment e ofereça reagendar depois. Não crie uma segunda visita.`
         : '',
       `Intenção detectada: ${c.intent}${c.signals.length ? ` | sinais: ${c.signals.join(', ')}` : ''} | sentimento: ${c.sentiment}`,
-      ctx.slots
-        ? `Horários disponíveis (só ofereça estes; para agendar, use a ação book_appointment com o iso exato, também na primeira visita: reschedule_appointment só vale para quem já tem visita agendada. Nunca diga que reservou, agendou ou confirmou um horário sem incluir essa ação na mesma resposta. Ao agendar, responda só com uma frase curta e calorosa: o sistema anexa automaticamente a confirmação com data, endereço, link do mapa, duração e orientações, então não repita esses dados):\n${AgentTools.renderSlots(ctx.slots, ctx.unit.timezone)}`
-        : '',
+      ctx.slots ? this.slotsBlock(ctx) : '',
       adHint(ctx.ad ?? null),
       // nobody has answered this person yet (whether they wrote one message or three in a row)
       ctx.memory.outboundCount === 0
@@ -1440,7 +1479,7 @@ export class AgentOrchestrator {
           'unbacked_booking_claim',
           'A resposta dizia que a visita estava reservada sem agendamento; trocada por uma pergunta',
         )
-        ctx.finalReply = bookingQuestion(ctx.slots ?? [], ctx.unit.timezone)
+        ctx.finalReply = bookingQuestion(ctx.slotOffer?.picks ?? ctx.slots ?? [], ctx.unit.timezone)
         if (!ctx.slots?.length)
           kept.push({
             type: 'create_task',
@@ -1473,6 +1512,17 @@ export class AgentOrchestrator {
         this.note(ctx, 'unbacked_payment_link_claim', 'A resposta dizia que o link estava sendo enviado sem curso definido; trocada por uma pergunta')
         ctx.finalReply = PAYMENT_LINK_QUESTION
       }
+    }
+    // The reply promises to come back with an answer ("vou confirmar com a equipe e te retorno"):
+    // nobody would know, so the team gets a task to keep the promise
+    if (
+      ctx.decision === 'reply' &&
+      ctx.finalReply &&
+      promisesReturn(ctx.finalReply) &&
+      !kept.some((a) => a.type === 'create_task' || a.type === 'handoff')
+    ) {
+      this.note(ctx, 'return_promised', 'A resposta prometeu retorno; tarefa criada para a equipe')
+      kept.push({ type: 'create_task', title: RETURN_PROMISED_TASK })
     }
     ctx.actions = kept
   }

@@ -106,17 +106,19 @@ export class AgentTools {
   }
 
   getAvailableSlots(
-    opts: { fromIso?: string; days?: number; durationMin?: number } = {},
+    opts: { fromIso?: string; toIso?: string; days?: number; durationMin?: number } = {},
   ): Promise<ToolResult<AvailableSlot[] | null>> {
     return this.run('get_available_slots', opts, async () => {
       const from = opts.fromIso ? new Date(opts.fromIso) : new Date()
-      const to = addDays(from, opts.days ?? 7)
+      const to = opts.toIso ? new Date(opts.toIso) : addDays(from, opts.days ?? 7)
       const service = new AppointmentService(this.t.db, this.t.providers.calendar)
       return service.getAvailableSlots(this.t.ctx, this.t.unitId, {
         from,
         to,
         durationMin: opts.durationMin,
-        limit: 24,
+        // every free time of the window: a booking is checked against this list, so a cut here
+        // makes the days past it impossible to book
+        limit: 1500,
       })
     })
   }

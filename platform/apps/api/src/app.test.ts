@@ -666,6 +666,70 @@ describe.skipIf(!RUN)('API', () => {
     expect((await stored())?.['instagram']).toBeUndefined()
   })
 
+  it('registers the days the unit does not open and leaves them out of the calendar', async () => {
+    const h = { authorization: `Bearer ${token}` }
+    const save = (closedDates: string | null) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/units/${unitId}`,
+        headers: h,
+        payload: { closedDates },
+      })
+    const stored = async () =>
+      (
+        (await db.unit.findUniqueOrThrow({ where: { id: unitId } })).settings as Record<
+          string,
+          unknown
+        > | null
+      )?.['closedDates']
+    const slotDays = async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/appointments/slots?unitId=${unitId}&days=7`,
+        headers: h,
+      })
+      expect(res.statusCode, res.body).toBe(200)
+      // the seeded unit is in America/Cuiaba (UTC-4, no daylight saving)
+      return (res.json().slots as Array<{ start: string }>).map((s) =>
+        new Date(new Date(s.start).getTime() - 4 * 36e5).toISOString().slice(0, 10),
+      )
+    }
+
+    // the next day with free times, typed the way the team types it
+    const day = (await slotDays())[0]!
+    expect(day).toBeTruthy()
+    const [year, month, date] = day.split('-')
+    const saved = await save(`${date}/${month}/${year} - Feriado de teste\n20/01/2099 a 22/01/2099`)
+    expect(saved.statusCode, saved.body).toBe(200)
+    const dates = [
+      { from: day, to: day, label: 'Feriado de teste' },
+      { from: '2099-01-20', to: '2099-01-22', label: null },
+    ]
+    expect(saved.json().settings.closedDates).toEqual(dates)
+    expect(await stored()).toEqual(dates)
+    expect(await slotDays()).not.toContain(day)
+
+    // a line that is not a date is refused, naming the line: nothing changes
+    const bad = await save(`${date}/${month}/${year}\nsemana santa`)
+    expect(bad.statusCode, bad.body).toBe(400)
+    expect(bad.body).toContain('semana santa')
+    expect(await stored()).toEqual(dates)
+
+    // saving the rest of the form leaves them as they are; an empty field clears them
+    const other = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/units/${unitId}`,
+      headers: h,
+      payload: { phone: '+55 65 99999-0000' },
+    })
+    expect(other.statusCode, other.body).toBe(200)
+    expect(await stored()).toEqual(dates)
+    const cleared = await save(null)
+    expect(cleared.statusCode, cleared.body).toBe(200)
+    expect(await stored()).toBeUndefined()
+    expect(await slotDays()).toContain(day)
+  })
+
   it('exposes kanban, lead 360, products, knowledge search, prompts, analytics and playground', async () => {
     const h = { authorization: `Bearer ${token}` }
     const kanban = await app.inject({
