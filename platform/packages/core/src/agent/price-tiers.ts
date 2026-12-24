@@ -171,6 +171,11 @@ export function tierAccess(input: {
   /** Which objection attempt this reply is, and how many the agent has (0: no limit) */
   attempt: number
   limit: number
+  /**
+   * Whether the agent already answered a price objection in this conversation. False keeps the
+   * referral table closed on a plain "está caro": that first reply defends the value instead.
+   */
+  valueDefended?: boolean
 }): TierAccess {
   const said = amountsSaid(input.sentTexts)
   const quoted = tiersSaid(said, input.catalog)
@@ -187,13 +192,17 @@ export function tierAccess(input: {
     !budgetStepOf(input.classification) &&
     onlyPriceInTheWay(input.text, input.classification)
   const lastAttempt = input.limit <= 0 || input.attempt >= input.limit
+  // a customer who said how much they can pay gets what fits; otherwise the value comes first
+  const concede = input.valueDefended !== false || Boolean(budgetStepOf(input.classification))
   for (const p of input.catalog) {
     const heard = quoted.get(p.id)
     if (!heard?.has('standard')) continue
     const has = (tier: OfferTier) => p.offers.some((o) => o.tier === tier)
     if (resists) {
-      if (has('referral') && !heard.has('referral')) access.unlocked.set(p.id, 'referral')
-      else if (has('last_resort') && !heard.has('last_resort') && onlyPrice)
+      if (has('referral') && !heard.has('referral')) {
+        // the first "caro" is answered with what the course delivers; the trade comes if it stays
+        if (concede) access.unlocked.set(p.id, 'referral')
+      } else if (has('last_resort') && !heard.has('last_resort') && onlyPrice)
         access.unlocked.set(p.id, 'last_resort')
     }
     const opensNow = access.unlocked.get(p.id) === 'last_resort'

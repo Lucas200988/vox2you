@@ -173,6 +173,53 @@ describe('tierAccess', () => {
     expect(names(openCatalog(catalog, a), 'p2')).toEqual(['Tabela cheia'])
   })
 
+  it('answers the first "caro" with the value: the referral table waits for the second', () => {
+    const first = tierAccess({
+      catalog,
+      sentTexts: [FULL],
+      text: 'muito caro, como funciona o curso?',
+      classification: objection,
+      attempt: 1,
+      limit: 3,
+      valueDefended: false,
+    })
+    expect(first.unlocked.size).toBe(0)
+    expect(names(openCatalog(catalog, first), 'p1')).toEqual(['Tabela cheia'])
+    expect(tierHints(catalog, first)).toEqual([])
+    const second = tierAccess({
+      catalog,
+      sentTexts: [FULL],
+      text: 'ainda acho caro',
+      classification: objection,
+      attempt: 2,
+      limit: 3,
+      valueDefended: true,
+    })
+    expect([...second.unlocked]).toEqual([['p1', 'referral']])
+    // a customer who says how much they can pay gets what fits right away
+    const budget = tierAccess({
+      catalog,
+      sentTexts: [FULL],
+      text: 'consigo uns 7 mil',
+      classification: { intent: 'price_request', signals: [BUDGET_FIT] },
+      attempt: 1,
+      limit: 3,
+      valueDefended: false,
+    })
+    expect([...budget.unlocked]).toEqual([['p1', 'referral']])
+    // and a course without a referral table still goes to its last table
+    const short = tierAccess({
+      catalog,
+      sentTexts: ['O Intensivo é R$ 2.400,00 ou 12x de R$ 200,00.'],
+      text: 'tá caro',
+      classification: objection,
+      attempt: 1,
+      limit: 3,
+      valueDefended: false,
+    })
+    expect([...short.unlocked]).toEqual([['p2', 'last_resort']])
+  })
+
   it('opens the referral table when the customer tells a budget after hearing the full price', () => {
     const a = access([FULL], 'consigo uns 7 mil', 1, {
       intent: 'price_request',

@@ -60,7 +60,7 @@ export class SalesBrainService {
     const lines: string[] = []
     if (brain.methodology) lines.push(`Metodologia: ${brain.methodology}`)
     if (brain.toneGuidelines.length) lines.push(`Tom: ${brain.toneGuidelines.join(' ')}`)
-    if (brain.discoveryQuestions.length) lines.push(`Perguntas de descoberta (use uma por vez, só se ainda não souber a resposta): ${brain.discoveryQuestions.join(' | ')}`)
+    if (brain.discoveryQuestions.length) lines.push(`Perguntas de descoberta (repertório: escolha no máximo 3 na conversa inteira, uma por vez, só se ainda não souber a resposta):${brain.discoveryQuestions.join(' | ')}`)
     if (brain.personas.length) lines.push(`Personas: ${brain.personas.map((p) => `${p.name}: ${p.description} → produtos: ${p.recommendedProducts.join(', ')}`).join(' || ')}`)
     if (brain.objections.length) lines.push(`Objeções: ${brain.objections.map((o) => `[${o.key}] ${o.strategy}${o.responseHints.length ? ` Ex. (um por tentativa, nesta ordem): ${o.responseHints.slice(0, 3).map((h) => `"${h}"`).join(' / ')}` : ''}`).join(' || ')}`)
     if (brain.proofPoints.length) lines.push(`Provas: ${brain.proofPoints.join(' | ')}`)

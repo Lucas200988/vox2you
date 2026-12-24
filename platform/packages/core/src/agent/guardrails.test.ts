@@ -43,6 +43,7 @@ const memory: MemorySnapshot = {
   consecutiveBlockedRuns: 0,
   objectionAttempts: 0,
   priceAsks: 0,
+  priceObjections: 0,
   optedOut: false,
 }
 

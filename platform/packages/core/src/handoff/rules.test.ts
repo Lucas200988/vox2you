@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Classification } from '@vox/shared'
-import { countObjectionAttempts, evaluateHandoff, isObjection } from './rules.js'
+import { angryAtService, countObjectionAttempts, evaluateHandoff, isObjection, isPriceObjection } from './rules.js'
 import { DEFAULT_HANDOFF_RULES } from '../settings/agent-settings.js'
 
 const c = (over: Partial<Classification> = {}): Classification => ({ intent: 'info_request', secondaryIntents: [], sentiment: 'neutral', urgency: 'low', signals: [], profileType: 'unknown', needsKnowledge: false, needsCatalog: false, needsCalendar: false, requestsHuman: false, isEmotional: false, mentionsProducts: [], confidence: 0.9, ...over })
@@ -21,6 +21,19 @@ describe('evaluateHandoff', () => {
     expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, signals: ['shame'] }), signals: ['shame'] }).handoff).toBe(false)
     expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, sentiment: 'positive' }) }).handoff).toBe(false)
     expect(evaluateHandoff({ ...base, classification: c({ isEmotional: true, sentiment: 'negative' }) }).code).toBe('emotional')
+  })
+  it('keeps an objection that sounds upset with the agent while attempts remain', () => {
+    // "muito caro, como funciona o curso?" read as frustrated: still the agent's to answer
+    const caro = { ...base, classification: c({ intent: 'objection', signals: ['price_objection'], sentiment: 'frustrated', isEmotional: true }), signals: ['price_objection'], objection: true, text: 'muito caro são quantas aulas como funciona o curso?' }
+    expect(evaluateHandoff({ ...caro, objectionAttempts: 0 }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...caro, objectionAttempts: 2 }).handoff).toBe(false)
+    expect(evaluateHandoff({ ...caro, objectionAttempts: 3 }).code).toBe('emotional')
+    // anger at the service itself goes to a person at once
+    expect(evaluateHandoff({ ...caro, objectionAttempts: 0, text: 'isso é um absurdo, parem de me mandar mensagem' }).code).toBe('emotional')
+    expect(angryAtService('Já falei que não quero')).toBe(true)
+    expect(angryAtService('se não me engano era terça')).toBe(false)
+    // the budget conversation and the course presented after a refused visit are the agent's turns too
+    expect(evaluateHandoff({ ...base, classification: c({ sentiment: 'frustrated' }), budgetStep: true }).handoff).toBe(false)
   })
   it('does not hand off a short answer to the agent question for low confidence', () => {
     const low = { ...base, classification: c({ intent: 'unknown', confidence: 0.2 }), confidence: 0.2, text: 'para as duas coisas' }
@@ -61,9 +74,17 @@ describe('evaluateHandoff', () => {
     expect(isObjection({ intent: 'price_request', signals: [] })).toBe(false)
     expect(isObjection(null)).toBe(false)
     const run = (intent: string, signals: string[] = []) => ({ classification: { intent, signals } })
-    expect(countObjectionAttempts([run('price_request')])).toEqual({ attempts: 0, priceAsks: 1 })
-    expect(countObjectionAttempts([run('greeting'), run('price_request'), run('price_request'), run('objection'), run('info_request', ['later'])])).toEqual({ attempts: 3, priceAsks: 2 })
-    expect(countObjectionAttempts([{ classification: null }])).toEqual({ attempts: 0, priceAsks: 0 })
+    expect(countObjectionAttempts([run('price_request')])).toEqual({ attempts: 0, priceAsks: 1, priceObjections: 0 })
+    expect(countObjectionAttempts([run('greeting'), run('price_request'), run('price_request'), run('objection'), run('info_request', ['later'])])).toEqual({ attempts: 3, priceAsks: 2, priceObjections: 0 })
+    expect(countObjectionAttempts([{ classification: null }])).toEqual({ attempts: 0, priceAsks: 0, priceObjections: 0 })
+    // "caro" and "tem desconto?" are price objections; "sem tempo" and a refused visit are not
+    expect(isPriceObjection({ intent: 'objection', signals: ['price_objection'] })).toBe(true)
+    expect(isPriceObjection({ intent: 'info_request', signals: ['discount_request'] })).toBe(true)
+    expect(isPriceObjection({ intent: 'objection', signals: ['time_objection'] })).toBe(false)
+    expect(isObjection({ intent: 'objection', signals: ['time_objection', 'visit_declined'] })).toBe(false)
+    // an objection that came with a price question is one attempt, not also a repeated price question
+    expect(countObjectionAttempts([run('price_request'), run('price_request', ['time_objection'])])).toEqual({ attempts: 1, priceAsks: 1, priceObjections: 0 })
+    expect(countObjectionAttempts([run('objection', ['price_objection']), run('objection', ['time_objection']), run('objection', ['later', 'visit_declined'])])).toEqual({ attempts: 2, priceAsks: 0, priceObjections: 1 })
   })
   it('does not take moving forward or the budget conversation for an objection', () => {
     // a signal the classifier carried over does not turn "sim, quero" into resistance
@@ -75,7 +96,7 @@ describe('evaluateHandoff', () => {
     expect(isObjection({ intent: 'objection', signals: ['budget_fit'] })).toBe(false)
     const run = (intent: string, signals: string[] = []) => ({ classification: { intent, signals } })
     // budget, range, a "sim" and then the first real objection: one attempt, not four
-    expect(countObjectionAttempts([run('price_request', ['budget_check']), run('price_request', ['budget_fit']), run('buying_signal', ['price_objection']), run('objection', ['price_objection'])])).toEqual({ attempts: 1, priceAsks: 0 })
+    expect(countObjectionAttempts([run('price_request', ['budget_check']), run('price_request', ['budget_fit']), run('buying_signal', ['price_objection']), run('objection', ['price_objection'])])).toEqual({ attempts: 1, priceAsks: 0, priceObjections: 1 })
     // a budget step is the agent's to answer even when the classifier was unsure
     const unsure = { ...base, classification: c({ intent: 'price_request', signals: ['budget_fit'], confidence: 0.2 }), confidence: 0.2 }
     expect(evaluateHandoff({ ...unsure, budgetStep: true }).handoff).toBe(false)
