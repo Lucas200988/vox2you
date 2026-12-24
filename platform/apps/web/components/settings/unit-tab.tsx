@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { mutate } from 'swr'
 import { api, useApi } from '@/lib/api'
 import { useSession } from '@/lib/session'
-import { Button, Card, Field, Input, Select, useToast } from '@/components/ui/primitives'
+import { Button, Card, Field, Input, Select, Textarea, useToast } from '@/components/ui/primitives'
 import { UnitMedia } from '@/components/settings/unit-media'
 
 interface Unit {
@@ -20,7 +20,28 @@ interface Unit {
   phone: string | null
   email: string | null
   status: string
-  settings?: { instagram?: string } | null
+  settings?: { instagram?: string; closedDates?: ClosedDate[] } | null
+}
+
+/** A day or a period the unit does not open, as the API keeps it (yyyy-MM-dd) */
+interface ClosedDate {
+  from: string
+  to: string
+  label: string | null
+}
+
+const brDate = (day: string) => day.split('-').reverse().join('/')
+
+/** The closed dates still ahead, one a line, the way the field is typed */
+function closedDatesText(dates: ClosedDate[], timezone: string): string {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date())
+  return dates
+    .filter((d) => d.to >= today)
+    .map(
+      (d) =>
+        `${brDate(d.from)}${d.to !== d.from ? ` a ${brDate(d.to)}` : ''}${d.label ? ` ${d.label}` : ''}`,
+    )
+    .join('\n')
 }
 
 const TIMEZONES = [
@@ -46,11 +67,13 @@ export function UnitTab() {
   const [form, setForm] = useState<Partial<Unit> | null>(null)
   const [location, setLocation] = useState('')
   const [instagram, setInstagram] = useState('')
+  const [closedDates, setClosedDates] = useState('')
   const toast = useToast()
   useEffect(() => {
     if (unit) {
       setForm(unit)
       setInstagram(unit.settings?.instagram ? `@${unit.settings.instagram}` : '')
+      setClosedDates(closedDatesText(unit.settings?.closedDates ?? [], unit.timezone))
       setLocation(
         unit.latitude != null && unit.longitude != null
           ? `${unit.latitude}, ${unit.longitude}`
@@ -132,6 +155,19 @@ export function UnitTab() {
               />
             </Field>
           </div>
+          <div className="md:col-span-2">
+            <Field
+              label="Datas sem atendimento (feriados e recessos)"
+              hint="Nesses dias a agenda não oferece visita e o agente avisa que a unidade não abre. Uma data ou período por linha, com o motivo depois se quiser. Sem o ano, vale a próxima vez que a data chegar."
+            >
+              <Textarea
+                rows={4}
+                value={closedDates}
+                placeholder={'25/12 Natal\n24/12 a 03/01 Recesso'}
+                onChange={(e) => setClosedDates(e.target.value)}
+              />
+            </Field>
+          </div>
         </div>
         <div className="mt-3">
           <Button
@@ -147,6 +183,7 @@ export function UnitTab() {
                   phone: form.phone || null,
                   email: form.email || null,
                   instagram: instagram.trim() || null,
+                  closedDates: closedDates.trim() || null,
                 })
                 await mutate('units')
                 toast.show('Unidade salva')

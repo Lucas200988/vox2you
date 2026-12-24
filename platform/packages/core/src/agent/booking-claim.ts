@@ -59,6 +59,23 @@ export function resolveClaimedSlot(
   return candidates.length === 1 ? candidates[0]! : null
 }
 
+// "vou confirmar com a equipe e te retorno": nobody was asked to find out, so nobody comes back
+const RETURN_PROMISES = [
+  /\b(?:te|lhe)\s+retorn(?:o|amos|arei|aremos)\b/i,
+  /\bretorn(?:o|amos|arei|aremos)\s+(?:por\s+aqui|em\s+breve|em\s+seguida|assim\s+que)\b/i,
+  /\bvou\s+(?:confirmar|verificar|ver|checar|consultar|conferir)\s+(?:\S+\s+){0,5}?com\s+(?:a\s+equipe|o\s+time|(?:o|a|um|uma|nosso|nossa)\s+consultora?)\b/i,
+  /\b(?:te|lhe)\s+avis(?:o|amos|arei|aremos)\b/i,
+  /\bvolto\s+a\s+(?:falar|te\s+chamar|entrar\s+em\s+contato)\b/i,
+]
+
+/** The task the team gets when the agent promised to come back */
+export const RETURN_PROMISED_TASK = 'A IA prometeu retorno ao lead: ler a conversa e responder'
+
+/** Whether the reply promises to come back later with an answer: a promise the team has to keep. */
+export function promisesReturn(reply: string): boolean {
+  return RETURN_PROMISES.some((re) => re.test(reply))
+}
+
 /** What goes out instead of an unbacked "está reservado": a question that gets a real answer. */
 export function bookingQuestion(slots: AvailableSlot[], timezone: string): string {
   const label = (s: AvailableSlot) => formatInZone(s.start, timezone, SLOT_LABEL)

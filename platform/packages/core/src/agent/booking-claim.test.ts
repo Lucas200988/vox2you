@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { bookingQuestion, claimsBooking, resolveClaimedSlot } from './booking-claim.js'
+import {
+  bookingQuestion,
+  claimsBooking,
+  promisesReturn,
+  resolveClaimedSlot,
+} from './booking-claim.js'
 
 // America/Cuiaba is UTC-4. "Now" is Monday 21/12 12:12 local.
 const tz = 'America/Cuiaba'
@@ -56,6 +61,31 @@ describe('bookingQuestion', () => {
     )
     expect(bookingQuestion([today1400], tz)).toContain('posso reservar segunda-feira 21/12 às 14:00')
     expect(bookingQuestion([], tz)).toContain('já te retorno')
+  })
+})
+
+describe('promisesReturn', () => {
+  it('sees a promise to come back with an answer', () => {
+    for (const reply of [
+      'Noite de segunda, então! Vou ver com a equipe o horário certinho e te retorno por aqui antes de marcar.',
+      'Ainda não está marcado, vou confirmar o horário com a equipe e te retorno por aqui.',
+      'Deixa eu confirmar esse horário aqui no sistema e já te retorno 😊',
+      'Vou verificar com um consultor e te aviso.',
+      'Vou consultar a disponibilidade com a equipe.',
+      'Retornamos em breve com a resposta!',
+    ])
+      expect(promisesReturn(reply), reply).toBe(true)
+  })
+
+  it('does not take an ordinary reply for one', () => {
+    for (const reply of [
+      'Tenho segunda às 18:00 ou terça às 19:00. Qual fica melhor pra você?',
+      'Nossa equipe vai te receber na recepção, é só dizer seu nome 😊',
+      'Você pode confirmar com a sua esposa e me falar, sem pressa.',
+      'Quando você retorna de viagem?',
+      'Um consultor vai continuar o atendimento por aqui.',
+    ])
+      expect(promisesReturn(reply), reply).toBe(false)
   })
 })
 

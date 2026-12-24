@@ -11,7 +11,9 @@ import type { Logger } from '../logger.js'
 import type { Providers } from '../providers/index.js'
 import type { PromptRegistry } from '../prompts/registry.js'
 import type { ResolvedAgentSettings } from '../settings/agent-settings.js'
+import type { ClosedDate } from '../settings/unit-closed-dates.js'
 import type { AgentCatalog } from '../catalog/product-service.js'
+import type { WantedTime } from './slot-offer.js'
 import type { SearchHit } from '../knowledge/search-service.js'
 import type { AvailableSlot } from '../providers/calendar.js'
 import type { TraceHandle } from '../providers/trace.js'
@@ -141,6 +143,8 @@ export interface AgentContext {
     visitDurationMin: number | null
     /** Link of the unit's Instagram profile (null when not registered) */
     instagramUrl: string | null
+    /** Days the unit does not open (holidays, recesses) */
+    closedDates: ClosedDate[]
   }
   salesBrain: SalesBrain
   salesBrainVersion: number
@@ -152,7 +156,10 @@ export interface AgentContext {
   catalog: AgentCatalog | null
   knowledge: SearchHit[]
   retrievalConfidence: number
+  /** Every free time of the window: a booking is checked against these */
   slots: AvailableSlot[] | null
+  /** What the agent was shown of them first, and the day and time the person asked for */
+  slotOffer: { picks: AvailableSlot[]; wanted: WantedTime } | null
   generation: Generation | null
   validation: ValidationResult | null
   finalReply: string | null

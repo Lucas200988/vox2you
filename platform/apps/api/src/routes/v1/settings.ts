@@ -6,6 +6,7 @@ import {
   AgentProfileSchema,
   AgentSettingsInputSchema,
   ROLES,
+  formatInZone,
   parseCoordinates,
 } from '@vox/shared'
 import { checkIntegration } from '@vox/providers'
@@ -24,6 +25,8 @@ import {
   listUnitAgents,
   loadAgentSettings,
   loadFollowUpPolicy,
+  parseClosedDates,
+  saveUnitClosedDates,
   saveUnitInstagram,
   servedAs,
   type UnitMediaItem,
@@ -82,6 +85,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
           timezone: z.string().optional(),
           /** "@perfil", "perfil" or the link of the profile; empty clears it */
           instagram: z.string().max(200).nullable().optional(),
+          /** Days the unit does not open, one a line: "25/12/2026 Natal", "24/12 a 03/01"; empty clears them */
+          closedDates: z.string().max(4000).nullable().optional(),
         }),
       },
       preHandler: app.requireAuth('settings:write'),
@@ -90,10 +95,16 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       const id = (req.params as { id: string }).id
       const unit = await db.unit.findFirst({ where: { id, tenantId: req.auth!.tenantId } })
       if (!unit) throw new NotFoundError('Unit', id)
-      const { location, instagram, ...rest } = req.body as {
+      const { location, instagram, closedDates, ...rest } = req.body as {
         location?: string | null
         instagram?: string | null
+        closedDates?: string | null
       } & Prisma.UnitUpdateInput
+      // a date typed with no year is the next time it comes, counted in the unit's own days
+      const timezone = typeof rest.timezone === 'string' ? rest.timezone : unit.timezone
+      const closed = parseClosedDates(closedDates, formatInZone(new Date(), timezone, 'yyyy-MM-dd'))
+      if (closed.problems.length)
+        throw new ValidationError(`Datas sem atendimento: ${closed.problems.join('; ')}`)
       const handle = instagram?.trim() ? instagramHandle(instagram) : null
       if (instagram?.trim() && !handle)
         throw new ValidationError(
@@ -110,9 +121,11 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         data.longitude = coords?.longitude ?? null
       }
       const updated = await db.unit.update({ where: { id }, data })
-      if (instagram === undefined) return updated
+      if (instagram === undefined && closedDates === undefined) return updated
       // kept in the unit's settings, beside its photos and videos
-      await saveUnitInstagram(db, req.auth!.tenantId, id, handle)
+      if (instagram !== undefined) await saveUnitInstagram(db, req.auth!.tenantId, id, handle)
+      if (closedDates !== undefined)
+        await saveUnitClosedDates(db, req.auth!.tenantId, id, closed.dates)
       return db.unit.findUniqueOrThrow({ where: { id } })
     },
   )

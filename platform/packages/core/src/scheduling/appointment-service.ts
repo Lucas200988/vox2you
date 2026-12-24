@@ -1,8 +1,9 @@
 import type { Db } from '@vox/db'
-import { addDays } from '@vox/shared'
+import { addDays, formatInZone } from '@vox/shared'
 import { emitEvent } from '../events/outbox.js'
 import { NotFoundError, ValidationError } from '../errors.js'
 import type { AvailableSlot, CalendarProvider, CalendarRef } from '../providers/calendar.js'
+import { isClosedOn, readUnitClosedDates } from '../settings/unit-closed-dates.js'
 import type { TenantContext } from '../tenant/context.js'
 
 export class AppointmentService {
@@ -38,7 +39,11 @@ export class AppointmentService {
       select: { startsAt: true, endsAt: true },
     })
     const slots = await this.calendar.getAvailableSlots({ calendar, from, to, durationMin: params.durationMin, busy: busyRows.map((b) => ({ start: b.startsAt, end: b.endsAt })) })
-    return slots.slice(0, params.limit ?? 40)
+    // holidays and recesses: the weekly rules of the calendar know nothing of them
+    const unit = await this.db.unit.findFirst({ where: { id: unitId, tenantId: ctx.tenantId }, select: { settings: true } })
+    const closed = readUnitClosedDates(unit?.settings)
+    const open = closed.length ? slots.filter((s) => !isClosedOn(closed, formatInZone(s.start, calendar.timezone, 'yyyy-MM-dd'))) : slots
+    return open.slice(0, params.limit ?? 40)
   }
 
   async create(ctx: TenantContext, input: { unitId: string; calendarId?: string; contactId: string; leadId?: string; kind?: string; title: string; startsAt: Date; durationMin?: number; notes?: string; requireAvailability?: boolean }) {
