@@ -3,6 +3,8 @@
  * on the input price for prompt-cache hits (0.1 unless listed); cache writes cost 1.25x the input price.
  */
 export const MODEL_PRICING: Record<string, { input: number; output: number; cacheRead?: number }> = {
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.05 },
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.05 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.05 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.05 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5 },

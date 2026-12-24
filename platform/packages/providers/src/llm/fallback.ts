@@ -6,8 +6,23 @@ interface Breaker {
 }
 
 /**
+ * The model a provider runs in place of the requested one: the exact id first, else the longest
+ * listed prefix, so "claude-sonnet" covers a Sonnet version released after this code was written.
+ */
+export function mapModel(map: Record<string, string> | undefined, model: string): string {
+  if (!map) return model
+  const exact = map[model]
+  if (exact) return exact
+  const key = Object.keys(map)
+    .filter((k) => model.startsWith(k))
+    .sort((a, b) => b.length - a.length)[0]
+  return (key && map[key]) || model
+}
+
+/**
  * Tries providers in order with a simple circuit breaker (N failures → open for cooldownMs).
- * Model names are passed through; configure `modelMap` to translate models between providers.
+ * Model names are passed through; configure `modelMap` to translate models between providers
+ * (by exact id or by prefix, see `mapModel`).
  */
 export class FallbackLLMProvider implements LLMProvider {
   readonly name = 'fallback'
@@ -27,7 +42,7 @@ export class FallbackLLMProvider implements LLMProvider {
       const b = this.breakers.get(p.name) ?? { failures: 0, openedAt: null }
       if (b.openedAt && Date.now() - b.openedAt < (this.opts.cooldownMs ?? 60_000)) continue
       try {
-        const model = this.opts.modelMap?.[p.name]?.[req.model] ?? req.model
+        const model = mapModel(this.opts.modelMap?.[p.name], req.model)
         const res = await p.complete({ ...req, model })
         this.breakers.set(p.name, { failures: 0, openedAt: null })
         return res

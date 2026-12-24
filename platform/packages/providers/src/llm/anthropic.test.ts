@@ -53,6 +53,33 @@ describe('AnthropicLLMProvider', () => {
     expect(res.usage.cacheReadTokens).toBe(4000)
   })
 
+  it('runs Sonnet 5.6 with effort and server-side fallbacks, and nothing the model rejects', async () => {
+    const p = new AnthropicLLMProvider({ apiKey: 'k' })
+    const create = stub(p)
+    const res = await p.complete({
+      model: 'claude-sonnet-5-6',
+      task: 'generate',
+      system: 'S',
+      effort: 'low',
+      temperature: 0.5,
+      messages: [{ role: 'user', content: 'oi' }],
+    })
+    const [params, options] = create.mock.calls[0] as unknown as [
+      Record<string, unknown>,
+      { headers: Record<string, string> },
+    ]
+    expect(params['model']).toBe('claude-sonnet-5-6')
+    expect(params['output_config']).toEqual({ effort: 'low' })
+    // thinking is always on (never sent as off), no sampling parameters, no forced tool choice
+    expect(params['thinking']).toBeUndefined()
+    expect(params['temperature']).toBeUndefined()
+    expect(params['tool_choice']).toBeUndefined()
+    expect(params['fallbacks']).toBe('default')
+    expect(options.headers['anthropic-beta']).toBe('server-side-fallback-2026-07-01')
+    // 100 input * $2 + 4000 cache reads * $0.10 + 10 output * $10, per million
+    expect(res.costUsd).toBeCloseTo((100 * 2 + 4000 * 0.1 + 10 * 10) / 1_000_000, 9)
+  })
+
   it('keeps a plain system string and no temperature on Haiku 5.5', async () => {
     const p = new AnthropicLLMProvider({ apiKey: 'k' })
     const create = stub(p)
