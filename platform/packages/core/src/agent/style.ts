@@ -63,9 +63,14 @@ export function styleHint(input: {
   twoMessages?: boolean
   /** This reply presents the courses side by side: it may have up to this many characters */
   longer?: number
+  /** The visit is booked: the reply answers what was said and does not open a new question */
+  settled?: boolean
 }): string {
+  const turn = input.settled
+    ? 'responda o que a pessoa disse'
+    : 'responda o que a pessoa disse e faça a próxima pergunta'
   const parts = [
-    `ESTILO WHATSAPP (obrigatório): escreva como uma pessoa digitando no WhatsApp, não como um texto pronto. De 1 a 3 frases curtas, até ${input.target} caracteres. Uma ideia por mensagem: responda o que a pessoa disse e faça a próxima pergunta. Não recapitule o que ela acabou de contar, não explique o que não foi perguntado e não junte acolhimento, explicação, convite e pergunta na mesma mensagem. A maioria das mensagens começa direto no assunto, sem frase de abertura ("Que bom!", "Entendi!", "Que legal!"): a alegria aparece nas palavras que você escolhe, não em uma abertura repetida.`,
+    `ESTILO WHATSAPP (obrigatório): escreva como uma pessoa digitando no WhatsApp, não como um texto pronto. De 1 a 3 frases curtas, até ${input.target} caracteres. Uma ideia por mensagem: ${turn}. Não recapitule o que ela acabou de contar, não explique o que não foi perguntado e não junte acolhimento, explicação, convite e pergunta na mesma mensagem. A maioria das mensagens começa direto no assunto, sem frase de abertura ("Que bom!", "Entendi!", "Que legal!"): a alegria aparece nas palavras que você escolhe, não em uma abertura repetida.`,
   ]
   if (input.closer && input.max > input.target)
     parts.push(

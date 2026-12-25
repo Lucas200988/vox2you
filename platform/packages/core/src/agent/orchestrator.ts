@@ -70,6 +70,7 @@ import {
 import { adHint, loadAdContext, openingHint } from './opening.js'
 import { splitBubbles, typingMs } from './pacing.js'
 import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
+import { ackReaction, isClosingAck, leavesCustomerWaiting, restOf, settledHint } from './wrap-up.js'
 import {
   PAYMENT_LINK_BY_TEAM,
   PAYMENT_LINK_QUESTION,
@@ -559,6 +560,23 @@ export class AgentOrchestrator {
           ),
         )
       }
+      return true
+    }
+    // "ok", "obrigada", "até segunda" when nothing is pending (visit booked, next step ours, goodbye
+    // said): a person does not write again, so no reply is written. The message gets a reaction.
+    const rest = isClosingAck(ctx.text)
+      ? restOf({
+          recent: m.recent,
+          inboundId: ctx.input.inboundMessageId,
+          hasAppointment: Boolean(m.upcomingAppointment),
+        })
+      : null
+    if (rest) {
+      ctx.rest = rest
+      ctx.decision = 'silent'
+      ctx.decisionReason = `closing_ack:${rest}`
+      ctx.confidence = 1
+      await this.reactToClosingAck(ctx)
       return true
     }
     if (
@@ -1074,6 +1092,9 @@ export class AgentOrchestrator {
             hasSlots: Boolean(ctx.slots?.length),
           })
     if (connection) hints.push(connection)
+    // with the visit booked there is nothing left to ask: the reply answers and lets the talk end
+    const settled = Boolean(ctx.memory.upcomingAppointment)
+    if (settled) hints.push(settledHint(ctx.settings.visitLabel))
     hints.push(
       styleHint({
         recent: ctx.memory.recent,
@@ -1081,6 +1102,7 @@ export class AgentOrchestrator {
         target: replyTarget(ctx.settings.maxReplyChars),
         max: ctx.settings.maxReplyChars,
         closer,
+        settled,
         twoMessages: ctx.settings.humanPacing,
         ...(overview ? { longer: COURSE_OVERVIEW_MAX_CHARS } : {}),
       }),
@@ -1876,6 +1898,27 @@ export class AgentOrchestrator {
     }
   }
 
+  /**
+   * The "ok" or "obrigada" that closes a conversation gets a reaction in place of a reply, as a
+   * person would leave it. Best effort: with reactions off, or on a channel without them, the
+   * message is simply left unanswered.
+   */
+  private async reactToClosingAck(ctx: AgentContext) {
+    const { settings, input } = ctx
+    const emoji = ackReaction(ctx.text)
+    if (!emoji || !settings.reactions || input.dryRun || input.kind === 'playground') return
+    try {
+      const inbound = await this.inboundMessage(ctx)
+      if (!inbound?.providerMessageId) return
+      const { messaging, to } = await this.outboundChannel(ctx)
+      if (!messaging.sendReaction) return
+      await messaging.sendReaction({ to, providerMessageId: inbound.providerMessageId, emoji })
+      ctx.reacted = true
+    } catch (err) {
+      this.deps.logger.warn({ err }, 'closing reaction failed')
+    }
+  }
+
   /** The channel this conversation runs on, and the customer's address there. */
   private async outboundChannel(
     ctx: AgentContext,
@@ -2187,7 +2230,12 @@ export class AgentOrchestrator {
       )
       const dncFact = newFacts.find((f) => f.key === 'do_not_contact_until')?.value
       const dnc = dncAction?.isoDate ?? dncFact
-      const doNotContactUntil = dnc ? new Date(dnc) : null
+      // a closing "ok" was not read for dates: the day the customer asked for earlier still holds
+      const doNotContactUntil = dnc
+        ? new Date(dnc)
+        : ctx.rest
+          ? (m.lead!.doNotContactUntil ?? null)
+          : null
       const followAction = ctx.actions.find(
         (a): a is Extract<AgentAction, { type: 'schedule_followup' }> =>
           a.type === 'schedule_followup',
@@ -2208,6 +2256,10 @@ export class AgentOrchestrator {
           ctx.actions.some(
             (a) => a.type === 'book_appointment' || a.type === 'reschedule_appointment',
           ),
+        // we said we would come back and asked nothing: the customer is waiting for us, so no
+        // nudge goes out asking them for anything
+        awaitingTeam:
+          ctx.decision === 'reply' && !!ctx.finalReply && leavesCustomerWaiting(ctx.finalReply),
         // the customer has just written, so no touch is unanswered yet; the touches that follow
         // this one are chained by the follow-up executor
         attemptsSoFar: 0,
@@ -2218,8 +2270,54 @@ export class AgentOrchestrator {
         seed: leadId,
       })
       let followUpAt: Date | null = null
+      let followUpReason = plan.reason
       if (!isDry) {
-        await FollowUpService.cancelPendingTx(tx, leadId, 'customer_replied')
+        if (ctx.rest) {
+          // A closing "ok" changes nothing: the touch planned before it, put on hold when the
+          // message arrived, is planned again as it was (a row of its own, since the executor
+          // drops a touch that is older than the customer's last message). Nothing new is planned.
+          const ids = ctx.input.heldFollowUpIds ?? []
+          const held =
+            // with the visit booked there is nothing left to nudge about
+            ids.length && ctx.rest !== 'booked'
+              ? await tx.followUp.findFirst({
+                  where: {
+                    id: { in: ids },
+                    leadId,
+                    status: 'cancelled',
+                    skipReason: 'customer_replied',
+                    // a call "because the lead went quiet" no longer applies: the lead has written
+                    OR: [{ strategy: null }, { strategy: { not: 'task_for_human' } }],
+                    // while the team owes the answer, only what the customer or the agent asked for
+                    ...(ctx.rest === 'awaiting_team'
+                      ? { scenario: { in: ['asked_later', 'agent_requested'] } }
+                      : {}),
+                  },
+                  orderBy: { scheduledAt: 'asc' },
+                })
+              : null
+          const kept = held
+            ? await FollowUpService.scheduleTx(tx, tctx, {
+                leadId,
+                conversationId: ctx.input.conversationId,
+                unitId: ctx.input.unitId,
+                timezone: ctx.unit.timezone,
+                scheduledAt: held.scheduledAt,
+                reason: held.reason,
+                goal: held.goal ?? undefined,
+                scenario: held.scenario ?? undefined,
+                strategy: held.strategy ?? undefined,
+                policy,
+                fitWindowUntil: isInWindowScenario(held.scenario)
+                  ? sessionWindowDeadline(m.conversation.channelKind, new Date())
+                  : null,
+              })
+            : null
+          followUpAt = kept?.scheduledAt ?? null
+          if (kept) followUpReason = kept.reason
+        } else {
+          await FollowUpService.cancelPendingTx(tx, leadId, 'customer_replied')
+        }
         if (
           plan.schedule &&
           plan.scheduledAt &&
@@ -2267,7 +2365,7 @@ export class AgentOrchestrator {
           })
         }
       } else {
-        followUpAt = plan.schedule ? (plan.scheduledAt ?? null) : null
+        followUpAt = plan.schedule && !ctx.rest ? (plan.scheduledAt ?? null) : null
       }
 
       const nextBestAction =
@@ -2304,10 +2402,11 @@ export class AgentOrchestrator {
           data: {
             score: score.score,
             scoreBreakdown: score.factors as unknown as Prisma.InputJsonValue,
-            nextBestAction,
+            // a closing "ok" leaves the next step as the last reply set it
+            nextBestAction: ctx.rest ? undefined : nextBestAction,
             nextBestMessage: ctx.decision === 'reply' ? null : undefined,
             nextFollowupAt: followUpAt,
-            nextFollowupReason: followUpAt ? plan.reason : null,
+            nextFollowupReason: followUpAt ? followUpReason : null,
             doNotContactUntil: doNotContactUntil ?? undefined,
             recommendedProductId: recommendedProductId ?? undefined,
             interestProductId:

@@ -92,4 +92,12 @@ describe('a reply that reads like a person on WhatsApp', () => {
     expect(hint).toContain('Exceção nesta mensagem')
     expect(hint).toContain('até 1000 caracteres')
   })
+
+  it('asks for the next question in every turn, except once the visit is booked', () => {
+    const base = { recent: [], firstName: null, target: 280, max: 600, closer: false }
+    expect(styleHint(base)).toContain('responda o que a pessoa disse e faça a próxima pergunta.')
+    const settled = styleHint({ ...base, settled: true })
+    expect(settled).toContain('responda o que a pessoa disse.')
+    expect(settled).not.toContain('faça a próxima pergunta')
+  })
 })

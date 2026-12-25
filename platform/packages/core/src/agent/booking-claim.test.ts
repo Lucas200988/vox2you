@@ -73,6 +73,9 @@ describe('promisesReturn', () => {
       'Vou verificar com um consultor e te aviso.',
       'Vou consultar a disponibilidade com a equipe.',
       'Retornamos em breve com a resposta!',
+      'Quando tiver o horário de segunda, te chamo aqui pra você me dizer se fica bom.',
+      'O próximo passo é meu: te mando por aqui o horário de segunda assim que a equipe retornar.',
+      'Combinado! A próxima mensagem sobre a visita é minha, com o horário de segunda.',
     ])
       expect(promisesReturn(reply), reply).toBe(true)
   })
@@ -84,6 +87,8 @@ describe('promisesReturn', () => {
       'Você pode confirmar com a sua esposa e me falar, sem pressa.',
       'Quando você retorna de viagem?',
       'Um consultor vai continuar o atendimento por aqui.',
+      'Qualquer dúvida, é só me chamar aqui 😊',
+      'A próxima turma começa em janeiro. Quer conhecer a escola antes?',
     ])
       expect(promisesReturn(reply), reply).toBe(false)
   })
