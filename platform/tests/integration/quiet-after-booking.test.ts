@@ -29,6 +29,8 @@ describe.skipIf(!RUN)('a conversation at rest stays quiet', () => {
     env.db.message.count({ where: { conversationId, direction: 'outbound' } })
   const pending = (leadId: string) =>
     env.db.followUp.count({ where: { leadId, status: 'scheduled' } })
+  /** Provider timestamps have second precision: keeps a customer message after our last reply */
+  const aMomentLater = () => new Promise((resolve) => setTimeout(resolve, 1100))
 
   beforeAll(async () => {
     env = await setupTestEnv()
@@ -53,6 +55,7 @@ describe.skipIf(!RUN)('a conversation at rest stays quiet', () => {
     say('Combinado, te espero!', [
       { type: 'book_appointment', isoStart: slot.start.toISOString(), kind: 'visit' },
     ])
+    await aMomentLater()
     const booked = await inbound(
       env,
       phone,
@@ -66,6 +69,7 @@ describe.skipIf(!RUN)('a conversation at rest stays quiet', () => {
     const messagesBefore = await ours(conversationId)
     const sentBefore = env.messaging.sent.length
     const writtenBefore = generations().length
+    await aMomentLater()
     const ack = await inbound(env, phone, 'Ok, obrigada!')
     expect(ack.run?.decision).toBe('silent')
     expect(ack.run?.decisionReason).toBe('closing_ack:booked')
