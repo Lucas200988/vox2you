@@ -68,8 +68,9 @@ export interface ResolvedAgentSettings {
   /** Occasional emoji reaction on the customer's message. extra.reactions, default on */
   reactions: boolean
   /**
-   * Replies delivered the way a person writes: "typing…" for as long as the text takes, a reply in
-   * two short messages, a reaction on the first message. extra.humanPacing, default on
+   * Replies delivered the way a person writes: one answer to messages sent in a row, "typing…" for
+   * as long as the text takes, a reply in two short messages, a reaction on the first message.
+   * extra.humanPacing, default on
    */
   humanPacing: boolean
 }

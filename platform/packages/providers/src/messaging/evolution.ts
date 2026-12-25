@@ -236,6 +236,7 @@ const MAX_TYPING_MS = 20000
 
 export class EvolutionProvider implements MessagingProvider {
   readonly name = 'evolution'
+  readonly templates = false
   readonly gateway: EvolutionGateway
 
   constructor(private readonly cfg: EvolutionConfig) {

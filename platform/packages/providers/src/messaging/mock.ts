@@ -18,6 +18,8 @@ export interface MockSent {
  */
 export class MockMessagingProvider implements MessagingProvider {
   readonly name = 'mock'
+  /** A test sets it to false to stand in for a number linked by QR code, which has no templates */
+  templates = true
   readonly sent: MockSent[] = []
   readonly appSecret: string
   readonly verifyToken: string

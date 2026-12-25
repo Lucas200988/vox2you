@@ -73,7 +73,8 @@ export async function setupTestEnv(): Promise<TestEnv> {
     messaging,
     deps,
     realtime,
-    processor: new InboundProcessor(deps, realtime),
+    // every message answered as it arrives: a scenario about messages in a row builds its own
+    processor: new InboundProcessor(deps, realtime, { turnQuietMs: 0 }),
     seed,
     phoneNumberId: TEST_PHONE_NUMBER_ID,
   }

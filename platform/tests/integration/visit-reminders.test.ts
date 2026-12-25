@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AppointmentService, VisitReminderService, createLogger, systemContext } from '@vox/core'
 import { inbound, randomPhone, RUN, setupTestEnv, type TestEnv } from './helpers.js'
 
@@ -158,6 +158,71 @@ describe.skipIf(!RUN)('visit reminders and outcomes', () => {
         data: { status: 'approved' },
       })
     }
+  })
+
+  it('leaves the reminder to the consultant where it cannot go out, and tries a failed send once', async () => {
+    const ctx = systemContext(env.seed.tenantId)
+    const startsAt = new Date(Date.now() + 60 * 60e3)
+    const callTask = (leadId: string) =>
+      env.db.task.findFirst({ where: { leadId, kind: 'call' }, orderBy: { createdAt: 'desc' } })
+    const failedMessages = (conversationId: string) =>
+      env.db.message.count({ where: { conversationId, direction: 'outbound', status: 'failed' } })
+
+    // 1) a number linked by QR code has no templates: outside the window nothing is attempted
+    const a = await leadWithConversation('Lia Sem Modelo')
+    await env.db.conversation.update({
+      where: { id: a.conversationId },
+      data: { lastInboundAt: new Date(Date.now() - 30 * 36e5) },
+    })
+    const apptA = await appointments.create(ctx, {
+      unitId: env.seed.unitId,
+      contactId: a.contactId,
+      leadId: a.leadId,
+      title: 'Visita',
+      startsAt,
+      requireAvailability: false,
+    })
+    env.messaging.templates = false
+    try {
+      const before = sentTo(a.phone).length
+      const res = await service.sendDueReminders()
+      expect(res.find((r) => r.appointmentId === apptA.id)).toMatchObject({
+        kind: '1h',
+        via: 'task',
+      })
+      expect(sentTo(a.phone).length).toBe(before)
+      expect(await failedMessages(a.conversationId)).toBe(0)
+      expect((await callTask(a.leadId))?.description).toContain('QR Code')
+    } finally {
+      env.messaging.templates = true
+    }
+
+    // 2) the message is refused on the way out: the consultant calls, and it is not tried again
+    const b = await leadWithConversation('Lia Sem Envio')
+    const apptB = await appointments.create(ctx, {
+      unitId: env.seed.unitId,
+      contactId: b.contactId,
+      leadId: b.leadId,
+      title: 'Visita',
+      startsAt,
+      requireAvailability: false,
+    })
+    const refused = vi
+      .spyOn(env.messaging, 'sendText')
+      .mockRejectedValue(new Error('gateway fora do ar'))
+    try {
+      const res = await service.sendDueReminders()
+      expect(res.find((r) => r.appointmentId === apptB.id)).toMatchObject({
+        kind: '1h',
+        via: 'task',
+      })
+    } finally {
+      refused.mockRestore()
+    }
+    const again = await service.sendDueReminders()
+    expect(again.find((r) => r.appointmentId === apptB.id)).toBeUndefined()
+    expect(await failedMessages(b.conversationId)).toBe(1)
+    expect((await callTask(b.leadId))?.description).toContain('falhou')
   })
 
   it('prompts for the outcome after the visit and marks no-show a day later with a follow-up', async () => {

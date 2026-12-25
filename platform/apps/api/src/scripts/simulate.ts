@@ -20,7 +20,8 @@ async function main() {
   const [event] = mock.parseInbound(MockMessagingProvider.inboundTextPayload({ phoneNumberId: channel.externalId, from: phone, name: args['name'], text }))
   const processor = new InboundProcessor({ db, providers, logger, prompts: new PromptRegistry(db) }, new NoopRealtimePublisher())
   const started = Date.now()
-  const result = await processor.process(event!)
+  // one message, answered at once: no pause for more messages
+  const result = await processor.process(event!, { waitForTurn: false })
   const run = result.run
   console.log('\n─── SIMULAÇÃO ───────────────────────────────')
   console.log(`providers: llm=${status.llm} embedding=${status.embedding} messaging=${status.messaging}`)
