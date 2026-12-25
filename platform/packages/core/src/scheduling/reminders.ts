@@ -111,16 +111,27 @@ export class VisitReminderService {
           ].join('\n')
 
     let via: ReminderOutcome['via'] = 'task'
+    // why the reminder became a call, for the consultant who gets the task
+    let missed = 'Não há conversa aberta no WhatsApp com este contato.'
     if (conversation) {
       const outbound = new OutboundService(this.db, this.providers, this.realtime)
-      if (isSessionWindowOpen(conversation.channel.kind, conversation.lastInboundAt, now)) {
-        await outbound.send(ctx, conversation.id, { text }, 'system')
-        via = 'text'
-      } else {
-        const template = await this.db.messageTemplate.findFirst({
-          where: { tenantId: appt.tenantId, status: 'approved', name: { in: TEMPLATE_NAMES } },
-        })
-        if (template) {
+      const windowOpen = isSessionWindowOpen(
+        conversation.channel.kind,
+        conversation.lastInboundAt,
+        now,
+      )
+      const channelHasTemplates = this.hasTemplates(conversation.channel)
+      const template =
+        windowOpen || !channelHasTemplates
+          ? null
+          : await this.db.messageTemplate.findFirst({
+              where: { tenantId: appt.tenantId, status: 'approved', name: { in: TEMPLATE_NAMES } },
+            })
+      try {
+        if (windowOpen) {
+          await outbound.send(ctx, conversation.id, { text }, 'system')
+          via = 'text'
+        } else if (template) {
           const vars = [first || 'Olá', when, appt.unit.address ?? appt.unit.name]
           await outbound.send(
             ctx,
@@ -133,7 +144,16 @@ export class VisitReminderService {
             'system',
           )
           via = 'template'
+        } else {
+          missed = channelHasTemplates
+            ? 'A janela de 24h do WhatsApp está fechada e não há template aprovado para lembrete.'
+            : 'A pessoa não escreve há mais de 24h, e fora desse prazo o sistema não envia mensagem pelo número conectado por QR Code.'
         }
+      } catch (err) {
+        // One attempt: a reminder that keeps failing would be tried again every 10 minutes and
+        // leave a failed message in the conversation each time. The consultant calls instead.
+        this.logger.warn({ err, appointmentId: appt.id, kind }, 'visit reminder not delivered')
+        missed = 'O envio do lembrete pelo WhatsApp falhou.'
       }
     }
     if (via === 'task') {
@@ -143,8 +163,7 @@ export class VisitReminderService {
           leadId: appt.leadId,
           assigneeId: appt.lead?.ownerId ?? null,
           title: `Confirmar visita por telefone: ${appt.contact.name ?? appt.contact.phone ?? 'contato'} (${when})`,
-          description:
-            'A janela de 24h do WhatsApp está fechada e não há template aprovado para lembrete.',
+          description: missed,
           kind: 'call',
           priority: kind === '1h' ? 'urgent' : 'high',
           dueAt: appt.startsAt,
@@ -168,6 +187,18 @@ export class VisitReminderService {
       }),
     )
     return { appointmentId: appt.id, kind, via }
+  }
+
+  /** Whether the conversation's own number can send an approved template outside the 24h window. */
+  private hasTemplates(channel: { provider: string; externalId: string; config: unknown }) {
+    const messaging = this.providers.messagingFor
+      ? this.providers.messagingFor({
+          provider: channel.provider,
+          externalId: channel.externalId,
+          config: channel.config,
+        })
+      : this.providers.messaging
+    return messaging.templates !== false
   }
 
   async handleOverdue(now = new Date()): Promise<{ prompted: number; noShow: number }> {

@@ -292,7 +292,7 @@ function AgentForm({ profile }: { profile: string }) {
             <Toggle
               checked={s.humanPacing}
               onChange={(v) => setS({ ...s, humanPacing: v })}
-              label="Ritmo de gente: “digitando…” mais longo e resposta em duas mensagens curtas"
+              label="Ritmo de gente: espera a pessoa terminar de escrever, “digitando…” mais longo e resposta em duas mensagens curtas"
             />
           </div>
           <div className="md:col-span-2">

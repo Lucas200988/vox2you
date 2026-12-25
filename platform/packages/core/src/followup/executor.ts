@@ -147,15 +147,26 @@ export class FollowUpExecutor {
     const windowOpen = isSessionWindowOpen(conversation.channel.kind, conversation.lastInboundAt)
 
     if (!windowOpen) {
-      const template = await db.messageTemplate.findFirst({
-        where: {
-          tenantId: fu.tenantId,
-          status: 'approved',
-          category: 'MARKETING',
-          channelKind: 'whatsapp',
-        },
-        orderBy: { updatedAt: 'desc' },
-      })
+      // a number linked by QR code has no approved templates: the consultant gets the task
+      const messaging = providers.messagingFor
+        ? providers.messagingFor({
+            provider: conversation.channel.provider,
+            externalId: conversation.channel.externalId,
+            config: conversation.channel.config,
+          })
+        : providers.messaging
+      const template =
+        messaging.templates === false
+          ? null
+          : await db.messageTemplate.findFirst({
+              where: {
+                tenantId: fu.tenantId,
+                status: 'approved',
+                category: 'MARKETING',
+                channelKind: 'whatsapp',
+              },
+              orderBy: { updatedAt: 'desc' },
+            })
       if (!template) {
         await createTask(db, {
           data: {

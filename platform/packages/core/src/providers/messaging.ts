@@ -157,6 +157,11 @@ export interface ProviderTemplate {
 
 export interface MessagingProvider {
   readonly name: string
+  /**
+   * False where approved templates do not exist (a number linked by QR code, Messenger, Instagram):
+   * outside the 24h window the platform sends nothing there, and callers go straight to a task.
+   */
+  readonly templates?: boolean
   /** GET webhook challenge verification. Returns the challenge to echo back, or null if invalid. */
   verifyWebhook(query: Record<string, string | undefined>): string | null
   /** Validates the request signature over the raw body. */

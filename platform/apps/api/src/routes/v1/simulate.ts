@@ -60,7 +60,8 @@ export const simulateRoutes: FastifyPluginAsync = async (app) => {
       if (!parsed) throw new Error('could not build event')
       // Pin the tenant-scoped channel we resolved above so the processor never routes by external id here.
       const event: InboundEvent = { ...parsed, channelId: channel.id }
-      if (body.inline) return app.ctx.inbound.process(event)
+      // the caller waits for this one message's result: no pause for more messages
+      if (body.inline) return app.ctx.inbound.process(event, { waitForTurn: false })
       const job: InboundJob = {
         key: `msg:${event.kind === 'message' ? event.providerMessageId : 'status'}`,
         event,

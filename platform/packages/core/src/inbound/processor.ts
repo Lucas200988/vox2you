@@ -11,6 +11,7 @@ import type { RealtimePublisher } from '../jobs/types.js'
 import type { InboundEvent } from '../providers/messaging.js'
 import { agentContext, runWithTenant } from '../tenant/context.js'
 import { loadAgentSettings } from '../settings/agent-settings.js'
+import { TURN_QUIET_MS, TurnBuffer } from './turns.js'
 
 /** Formats the vision models accept; WhatsApp photos are JPEG */
 const VISION_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
@@ -42,6 +43,20 @@ export interface InboundResult {
   run?: AgentRunResult | null
 }
 
+export interface InboundOptions {
+  /**
+   * How long the customer has to stay quiet before the agent answers, where "Ritmo de gente" is on:
+   * messages sent in a row get one answer. Zero answers each message as it arrives.
+   */
+  turnQuietMs?: number
+}
+
+interface ProcessOptions {
+  runAgent?: boolean
+  /** False answers at once, for a caller that waits for the result of this one message */
+  waitForTurn?: boolean
+}
+
 /**
  * Turns a provider-agnostic InboundEvent into CRM state and (when applicable) an agent run.
  * Used by the worker (real webhooks) and by the API simulator.
@@ -50,17 +65,19 @@ export class InboundProcessor {
   private readonly contacts: ContactService
   private readonly conversations: ConversationService
   private readonly orchestrator: AgentOrchestrator
+  private readonly turns = new TurnBuffer()
 
   constructor(
     private readonly deps: AgentDeps,
     private readonly realtime?: RealtimePublisher,
+    private readonly options: InboundOptions = {},
   ) {
     this.contacts = new ContactService(deps.db)
     this.conversations = new ConversationService(deps.db)
     this.orchestrator = new AgentOrchestrator(deps)
   }
 
-  async process(event: InboundEvent, opts: { runAgent?: boolean } = {}): Promise<InboundResult> {
+  async process(event: InboundEvent, opts: ProcessOptions = {}): Promise<InboundResult> {
     const { db, logger } = this.deps
     // Channel resolution decides the tenant, so it must never be ambiguous: a trusted caller may pin
     // the channel id; otherwise the (globally unique) provider external id is used and any duplicate
@@ -102,9 +119,9 @@ export class InboundProcessor {
   private async handle(
     event: InboundEvent,
     channel: ResolvedChannel,
-    opts: { runAgent?: boolean },
+    opts: ProcessOptions,
   ): Promise<InboundResult> {
-    const { db, logger } = this.deps
+    const { db } = this.deps
     const tenantId = channel.tenantId
     const unitId = channel.unitId
     const ctx = agentContext(tenantId)
@@ -137,6 +154,13 @@ export class InboundProcessor {
 
     // Typed by the business on the phone linked by QR code: a human reply, not a lead message
     if (event.fromMe) return this.recordPhoneReply(event, channel)
+
+    // Read before the message is saved: nothing then stands between saving it and joining the
+    // conversation's turn
+    const pause =
+      opts.runAgent === false || opts.waitForTurn === false || event.type === 'reaction'
+        ? 0
+        : await this.turnQuietMs(channel)
 
     // 1. Contact, conversation, lead, message — one transaction
     const saved = await db.$transaction(async (tx) => {
@@ -290,85 +314,7 @@ export class InboundProcessor {
       at: new Date().toISOString(),
     })
 
-    // 2. Media → storage + transcription
-    let text = event.text ?? ''
-    if (event.media && (event.type === 'audio' || event.type === 'video')) {
-      text = (await this.transcribe(tenantId, saved.message.id, event, channel)) ?? text
-    } else if (event.media && event.type === 'image') {
-      const caption = event.media.caption?.trim() ?? ''
-      const seen = await this.describeImage(tenantId, unitId, saved.message.id, event, channel)
-      text = seen
-        ? `${caption ? `${caption}\n` : ''}[cliente enviou uma foto: ${seen}]`
-        : caption
-    } else if (event.media && event.media.caption) {
-      text = event.media.caption
-    } else if (event.media) {
-      await this.storeMedia(tenantId, saved.message.id, event, channel).catch((err) =>
-        logger.warn({ err }, 'media storage failed'),
-      )
-    }
-
-    if (event.type === 'reaction')
-      return {
-        handled: true,
-        tenantId,
-        unitId,
-        conversationId: saved.conversation.id,
-        contactId: saved.contact.id,
-        leadId: saved.lead.id,
-        messageId: saved.message.id,
-        run: null,
-      }
-    if (!text.trim())
-      text =
-        event.type === 'image'
-          ? '[cliente enviou uma imagem]'
-          : event.type === 'document'
-            ? `[cliente enviou um documento${event.media?.fileName ? `: ${event.media.fileName}` : ''}]`
-            : event.type === 'location'
-              ? '[cliente enviou uma localização]'
-              : '[mensagem sem texto]'
-
-    // 3. Agent
-    let run: AgentRunResult | null = null
-    if (opts.runAgent !== false) {
-      run = await this.orchestrator.run({
-        tenantId,
-        unitId,
-        conversationId: saved.conversation.id,
-        inboundMessageId: saved.message.id,
-        heldFollowUpIds: saved.heldFollowUpIds,
-        text,
-        kind: 'reply',
-      })
-      await this.realtime?.publish({
-        type: 'agent.run',
-        tenantId,
-        unitId,
-        conversationId: saved.conversation.id,
-        leadId: saved.lead.id,
-        payload: {
-          runId: run.runId,
-          decision: run.decision,
-          reply: run.reply,
-          outboundMessageId: run.outboundMessageId,
-          score: run.score,
-          stage: run.stage,
-        },
-        at: new Date().toISOString(),
-      })
-      if (run.decision === 'handoff')
-        await this.realtime?.publish({
-          type: 'handoff',
-          tenantId,
-          unitId,
-          conversationId: saved.conversation.id,
-          leadId: saved.lead.id,
-          payload: { reason: run.handoffReason },
-          at: new Date().toISOString(),
-        })
-    }
-    return {
+    const result = {
       handled: true,
       tenantId,
       unitId,
@@ -376,8 +322,152 @@ export class InboundProcessor {
       contactId: saved.contact.id,
       leadId: saved.lead.id,
       messageId: saved.message.id,
-      run,
     }
+    // a reaction is recorded and nothing more: it is not a turn of the conversation
+    if (event.type === 'reaction') return { ...result, run: null }
+
+    // 2. Media → storage + transcription. Started here and awaited by whoever answers: a text
+    // that arrives while an audio is being transcribed waits for it
+    const reading = this.read(tenantId, unitId, saved.message.id, event, channel)
+    if (opts.runAgent === false) {
+      await reading
+      return { ...result, run: null }
+    }
+
+    // 3. Agent
+    const answer = (text: string, heldFollowUpIds: string[]) =>
+      this.answer({
+        tenantId,
+        unitId,
+        conversationId: saved.conversation.id,
+        leadId: saved.lead.id,
+        inboundMessageId: saved.message.id,
+        text,
+        heldFollowUpIds,
+      })
+    // only where the agent is the one answering: a conversation with the team is not held back
+    const quietMs =
+      saved.conversation.mode === 'ai' && !saved.contact.nonCommercialReason ? pause : 0
+    if (!quietMs) return { ...result, run: await answer(await reading, saved.heldFollowUpIds) }
+    const run = await this.turns.take(
+      saved.conversation.id,
+      { messageId: saved.message.id, text: reading, heldFollowUpIds: saved.heldFollowUpIds },
+      quietMs,
+      (turn) => answer(turn.text, turn.heldFollowUpIds),
+    )
+    // null: the customer kept writing, and a later message answers for this one too
+    return run ? { ...result, run } : { ...result, reason: 'answered_with_later_message', run }
+  }
+
+  /**
+   * How long this channel's agent waits for the customer to finish writing before it answers (see
+   * TurnBuffer). Part of "Ritmo de gente": zero where that is off, and the agent answers each
+   * message as it arrives.
+   */
+  private async turnQuietMs(channel: ResolvedChannel): Promise<number> {
+    const quiet = this.options.turnQuietMs ?? TURN_QUIET_MS
+    if (quiet <= 0) return 0
+    try {
+      const settings = await loadAgentSettings(
+        this.deps.db,
+        channel.unitId,
+        this.deps.providers.models,
+        channel.agentProfile,
+      )
+      return settings.enabled && settings.humanPacing ? quiet : 0
+    } catch (err) {
+      this.deps.logger.warn({ err }, 'agent settings not read; answering without the pause')
+      return 0
+    }
+  }
+
+  /**
+   * What a message says, as the agent reads it: its text, the transcript of an audio, what a photo
+   * shows, or a note of what was sent. Media goes to storage on the way. Never rejects.
+   */
+  private async read(
+    tenantId: string,
+    unitId: string,
+    messageId: string,
+    event: Extract<InboundEvent, { kind: 'message' }>,
+    channel: ResolvedChannel,
+  ): Promise<string> {
+    const { logger } = this.deps
+    let text = event.text ?? ''
+    try {
+      if (event.media && (event.type === 'audio' || event.type === 'video')) {
+        text = (await this.transcribe(tenantId, messageId, event, channel)) ?? text
+      } else if (event.media && event.type === 'image') {
+        const caption = event.media.caption?.trim() ?? ''
+        const seen = await this.describeImage(tenantId, unitId, messageId, event, channel)
+        text = seen
+          ? `${caption ? `${caption}\n` : ''}[cliente enviou uma foto: ${seen}]`
+          : caption
+      } else if (event.media && event.media.caption) {
+        text = event.media.caption
+      } else if (event.media) {
+        await this.storeMedia(tenantId, messageId, event, channel)
+      }
+    } catch (err) {
+      logger.warn({ err, messageId }, 'media storage failed')
+    }
+    if (text.trim()) return text
+    return event.type === 'image'
+      ? '[cliente enviou uma imagem]'
+      : event.type === 'document'
+        ? `[cliente enviou um documento${event.media?.fileName ? `: ${event.media.fileName}` : ''}]`
+        : event.type === 'location'
+          ? '[cliente enviou uma localização]'
+          : '[mensagem sem texto]'
+  }
+
+  /** Runs the agent on one turn of the conversation and tells the CRM what it decided. */
+  private async answer(turn: {
+    tenantId: string
+    unitId: string
+    conversationId: string
+    leadId: string
+    inboundMessageId: string
+    text: string
+    heldFollowUpIds: string[]
+  }): Promise<AgentRunResult> {
+    const { tenantId, unitId, conversationId, leadId } = turn
+    const run = await this.orchestrator.run({
+      tenantId,
+      unitId,
+      conversationId,
+      inboundMessageId: turn.inboundMessageId,
+      heldFollowUpIds: turn.heldFollowUpIds,
+      text: turn.text,
+      kind: 'reply',
+    })
+    await this.realtime?.publish({
+      type: 'agent.run',
+      tenantId,
+      unitId,
+      conversationId,
+      leadId,
+      payload: {
+        runId: run.runId,
+        decision: run.decision,
+        reply: run.reply,
+        outboundMessageId: run.outboundMessageId,
+        score: run.score,
+        stage: run.stage,
+      },
+      at: new Date().toISOString(),
+    })
+    if (run.decision === 'handoff')
+      await this.realtime?.publish({
+        type: 'handoff',
+        tenantId,
+        unitId,
+        conversationId,
+        leadId,
+        payload: { reason: run.handoffReason },
+        at: new Date().toISOString(),
+      })
+    return run
   }
 
   /**

@@ -50,6 +50,7 @@ interface MessagingEntry {
  */
 export class MetaMessengerProvider implements MessagingProvider {
   readonly name = 'meta_messenger'
+  readonly templates = false
   private readonly base: string
   private readonly fetchImpl: typeof fetch
 

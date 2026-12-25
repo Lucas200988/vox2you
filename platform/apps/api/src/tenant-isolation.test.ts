@@ -95,6 +95,8 @@ describe.skipIf(!RUN)('Tenant isolation over the API', () => {
     const processor = new InboundProcessor(
       { db, providers: ctx.providers, logger, prompts: ctx.prompts },
       new NoopRealtimePublisher(),
+      // the one message below is answered at once, without waiting for more
+      { turnQuietMs: 0 },
     )
     const messaging = ctx.providers.messaging as MockMessagingProvider
     const payload = MockMessagingProvider.inboundTextPayload({
