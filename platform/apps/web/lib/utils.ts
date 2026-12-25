@@ -102,3 +102,10 @@ export const DECISION_LABELS: Record<string, string> = {
   template_required: 'Exige template',
   blocked: 'Bloqueado',
 }
+
+/** What stands in for the reply when a run ends without one */
+export function noReplyNote(decision: string, reason?: string | null): string {
+  if (reason?.startsWith('closing_ack'))
+    return '(sem nova mensagem: a pessoa só confirmou ou agradeceu e nada ficou pendente. No WhatsApp, a mensagem dela recebe uma reação.)'
+  return `(sem resposta — ${DECISION_LABELS[decision] ?? decision})`
+}

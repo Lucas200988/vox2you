@@ -121,6 +121,21 @@ export class FollowUpExecutor {
       return skip(adCall ? 'call_task_created' : 'handed_to_human')
     }
 
+    // The visit got booked after this touch was planned (by the team in the CRM, for one): there is
+    // nothing left to nudge about. Only a payment that is still pending keeps its reminder.
+    const booked =
+      fu.scenario === 'qualified_waiting_payment'
+        ? null
+        : await db.appointment.findFirst({
+            where: {
+              leadId: fu.leadId,
+              status: { in: ['scheduled', 'confirmed'] },
+              endsAt: { gte: new Date() },
+            },
+            select: { id: true },
+          })
+    if (booked) return skip('appointment_scheduled')
+
     // the follow-up speaks as the agent of the conversation's channel (its name and sales mode)
     const settings = await loadAgentSettings(
       db,

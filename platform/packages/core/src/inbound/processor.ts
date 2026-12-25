@@ -239,6 +239,14 @@ export class InboundProcessor {
             : undefined,
         },
       )
+      // what this message puts on hold: the agent plans the next touch from the reply, and a mere
+      // "ok" gets back what was planned before it
+      const held = duplicate
+        ? []
+        : await tx.followUp.findMany({
+            where: { leadId: lead.id, status: 'scheduled' },
+            select: { id: true },
+          })
       if (!duplicate) await FollowUpService.cancelPendingTx(tx, lead.id, 'customer_replied')
       if (!duplicate) await CampaignService.markRepliedTx(tx, contact.id)
       await tx.contact.update({
@@ -250,7 +258,14 @@ export class InboundProcessor {
             : { phone: normalizePhone(event.from) }),
         },
       })
-      return { contact, conversation, lead, message, duplicate }
+      return {
+        contact,
+        conversation,
+        lead,
+        message,
+        duplicate,
+        heldFollowUpIds: held.map((f) => f.id),
+      }
     })
 
     if (saved.duplicate)
@@ -322,6 +337,7 @@ export class InboundProcessor {
         unitId,
         conversationId: saved.conversation.id,
         inboundMessageId: saved.message.id,
+        heldFollowUpIds: saved.heldFollowUpIds,
         text,
         kind: 'reply',
       })

@@ -11,6 +11,8 @@ export interface FollowUpPlanInput {
   optedOut: boolean
   lastInboundAt: Date
   hasScheduledAppointment: boolean
+  /** We told the customer we would come back with an answer: the next message is ours to send */
+  awaitingTeam?: boolean
   attemptsSoFar: number
   policy: {
     maxAttempts: number
@@ -132,6 +134,9 @@ export function planFollowUp(input: FollowUpPlanInput): FollowUpPlan {
       strategy: 'text',
     }
   }
+  // the customer is the one waiting: a nudge asking again what they already answered gives the
+  // automation away. The team has a task to come back (a follow-up the agent asked for still goes)
+  if (input.awaitingTeam) return { schedule: false, reason: 'awaiting_team' }
 
   const intent = input.classification?.intent
   const signals = input.classification?.signals ?? []

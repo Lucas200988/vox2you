@@ -45,6 +45,15 @@ describe('planFollowUp', () => {
     const p = planFollowUp({ ...base, classification: c(), agentRequested: { hours: 5, reason: 'x' } })
     expect(p.scheduledAt!.getTime() - now.getTime()).toBe(5 * 36e5)
   })
+  it('sends no nudge while the customer is the one waiting for our answer', () => {
+    const waiting = planFollowUp({ ...base, classification: c({ intent: 'booking_request' }), awaitingTeam: true })
+    expect(waiting).toEqual({ schedule: false, reason: 'awaiting_team' })
+    // what the customer asked for, and what the agent itself scheduled, still go
+    const later = planFollowUp({ ...base, classification: c(), awaitingTeam: true, facts: [{ key: 'do_not_contact_until', value: '2026-10-01' }] })
+    expect(later.scenario).toBe('asked_later')
+    const asked = planFollowUp({ ...base, classification: c(), awaitingTeam: true, agentRequested: { hours: 5, reason: 'x' } })
+    expect(asked.scenario).toBe('agent_requested')
+  })
   it('nudges sooner when the silence comes right after the first reply', () => {
     const first = planFollowUp({ ...base, classification: c(), firstContact: true })
     expect(first.scenario).toBe('first_contact')

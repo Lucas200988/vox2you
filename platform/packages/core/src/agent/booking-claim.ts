@@ -66,6 +66,13 @@ const RETURN_PROMISES = [
   /\bvou\s+(?:confirmar|verificar|ver|checar|consultar|conferir)\s+(?:\S+\s+){0,5}?com\s+(?:a\s+equipe|o\s+time|(?:o|a|um|uma|nosso|nossa)\s+consultora?)\b/i,
   /\b(?:te|lhe)\s+avis(?:o|amos|arei|aremos)\b/i,
   /\bvolto\s+a\s+(?:falar|te\s+chamar|entrar\s+em\s+contato)\b/i,
+  // "te chamo aqui com o horário", "te mando por aqui o horário assim que a equipe retornar"
+  /\b(?:te|lhe)\s+chamo\s+(?:por\s+)?aqui\b/i,
+  /\b(?:te|lhe)\s+mando\s+(?:\S+\s+){0,3}?hor[áa]rio\b/i,
+  /\bassim\s+que\s+(?:a\s+equipe|o\s+time)\b/i,
+  // "a próxima mensagem sobre a visita é minha", "o próximo passo é meu"
+  /\ba\s+pr[óo]xima\s+mensagem\b[^.!?]{0,40}?\s[ée]\s+minha\b/i,
+  /\bo\s+pr[óo]ximo\s+passo\s+[ée]\s+meu\b/i,
 ]
 
 /** The task the team gets when the agent promised to come back */

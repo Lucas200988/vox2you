@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Bot, RefreshCw, ScanSearch, Send, SlidersHorizontal, User, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useSession } from '@/lib/session'
-import { DECISION_LABELS, INTENT_LABELS, cn } from '@/lib/utils'
+import { DECISION_LABELS, INTENT_LABELS, cn, noReplyNote } from '@/lib/utils'
 import { TOUCH_QUERY, useMedia } from '@/lib/use-media'
 import type { AgentRunRow } from '@/lib/types'
 import { Badge, Button, Field, Input, Select, Textarea } from '@/components/ui/primitives'
@@ -112,9 +112,7 @@ export default function PlaygroundPage() {
         ...m,
         {
           role: 'agent',
-          text:
-            res.run.reply ??
-            `(sem resposta — ${DECISION_LABELS[res.run.decision] ?? res.run.decision})`,
+          text: res.run.reply ?? noReplyNote(res.run.decision, res.run.decisionReason),
           meta: `${DECISION_LABELS[res.run.decision] ?? res.run.decision} · ${res.run.latencyMs}ms · $${res.run.usage.costUsd.toFixed(4)}`,
         },
       ])

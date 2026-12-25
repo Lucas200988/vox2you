@@ -126,6 +126,14 @@ export function renderUnitInfo(
   return lines.filter(Boolean).join('\n')
 }
 
+const CONFIRMATION_HEAD = '✅ Agendamento confirmado: '
+
+/** What the agent itself wrote in a reply, without the confirmation block appended to it. */
+export function withoutVisitConfirmation(text: string): string {
+  const at = text.indexOf(CONFIRMATION_HEAD)
+  return at === -1 ? text : text.slice(0, at)
+}
+
 /**
  * The confirmation appended to the reply once a visit is booked. Deterministic (no LLM), so date, time,
  * address and directions are always complete and correct, whatever the model wrote before it.
@@ -143,7 +151,7 @@ export function visitConfirmationText(input: {
   const address = fullAddress(unit)
   const maps = mapsLink(unit)
   return [
-    `✅ Agendamento confirmado: ${input.visitLabel}`,
+    `${CONFIRMATION_HEAD}${input.visitLabel}`,
     `📅 ${when}`,
     `📍 ${unitDisplayName(unit.name)}${address ? ` — ${address}` : ''}`,
     maps ? `🗺️ Como chegar: ${maps}` : '',

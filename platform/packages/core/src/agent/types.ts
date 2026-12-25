@@ -20,6 +20,7 @@ import type { TraceHandle } from '../providers/trace.js'
 import type { BudgetHistory } from './budget.js'
 import type { AdContext } from './opening.js'
 import type { TierAccess } from './price-tiers.js'
+import type { Rest } from './wrap-up.js'
 
 export interface AgentDeps {
   db: Db
@@ -36,6 +37,8 @@ export interface AgentRunInput {
   conversationId: string
   /** The inbound message that triggered this run (null for playground/simulated inputs without persistence) */
   inboundMessageId?: string | null
+  /** Follow-ups put on hold when this message arrived: a closing "ok" gives them back (see `wrap-up.ts`) */
+  heldFollowUpIds?: string[]
   text: string
   kind: 'reply' | 'playground' | 'followup'
   env?: 'production' | 'staging'
@@ -173,6 +176,8 @@ export interface AgentContext {
   inbound?: { type: string; providerMessageId: string | null } | null
   /** The reaction on the customer's first message already went out: no second one in this run */
   reacted?: boolean
+  /** The customer only acknowledged and nothing was pending: no reply is written (agent/wrap-up.ts) */
+  rest?: Rest | null
   /** The ad the customer came from, when there was one (agent/opening.ts) */
   ad?: AdContext | null
   actions: AgentAction[]
