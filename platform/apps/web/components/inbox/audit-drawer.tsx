@@ -25,6 +25,16 @@ export function AuditDrawer({ runId, onClose }: { runId: string; onClose: () => 
   )
 }
 
+/** Model, tokens, prompt cache and cost of one step, for its tooltip */
+function stepUsage(s: AgentRunRow['steps'][number]): string {
+  if (!s.model) return ''
+  const cache =
+    s.cacheRead || s.cacheWrite
+      ? ` · cache: ${s.cacheRead ?? 0} lidos, ${s.cacheWrite ?? 0} gravados`
+      : ''
+  return `${s.model} ${s.tokensIn}/${s.tokensOut} tokens${cache}`
+}
+
 export function RunDetails({
   run,
   knowledge,
@@ -113,9 +123,10 @@ export function RunDetails({
               <span
                 key={i}
                 className={`rounded border px-1.5 py-0.5 text-[10px] ${s.skipped ? 'text-slate-400 line-through' : ''}`}
-                title={s.model ? `${s.model} ${s.tokensIn}/${s.tokensOut}` : ''}
+                title={stepUsage(s)}
               >
                 {s.name} {s.skipped ? '' : `${s.ms}ms`}
+                {s.costUsd != null ? ` · $${Number(s.costUsd).toFixed(4)}` : ''}
               </span>
             ))}
           </div>

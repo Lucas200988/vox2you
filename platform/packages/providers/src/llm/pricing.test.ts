@@ -24,6 +24,15 @@ describe('estimateCostUsd', () => {
     expect(estimateCostUsd('claude-haiku-4-5', 0, 0, 1_000_000, 0)).toBe(0.1)
   })
 
+  it('bills the cache writes kept for one hour at 2x, and only those', () => {
+    // Sonnet 5.6: $2 input; a one-hour write is $4, a five-minute write $2.50
+    expect(estimateCostUsd('claude-sonnet-5-6', 0, 0, 0, 1_000_000, 1_000_000)).toBe(4)
+    expect(estimateCostUsd('claude-sonnet-5-6', 0, 0, 0, 1_000_000, 400_000)).toBe(3.1)
+    // Haiku 5.5: $0.10 input, so $0.20 for the hour; reads at 0.1x = $0.01
+    expect(estimateCostUsd('claude-haiku-5-5', 0, 0, 0, 1_000_000, 1_000_000)).toBe(0.2)
+    expect(estimateCostUsd('claude-haiku-5-5', 0, 0, 1_000_000, 0)).toBe(0.01)
+  })
+
   it('returns 0 for unknown models', () => {
     expect(estimateCostUsd('some-model', 1000, 1000)).toBe(0)
   })

@@ -29,9 +29,9 @@ export interface LLMRequest {
   model: string
   system?: string
   /**
-   * Stable reference text (sales brain, catalog) sent before `system` and marked for prompt caching:
-   * it is identical for every message of a unit, so later calls read it from cache at a fraction of
-   * the input price. Providers without caching simply prepend it.
+   * Stable text (sales brain, catalog, fixed instructions) sent before `system` and marked for
+   * prompt caching: it is identical for every message of an agent, so later calls read it from
+   * cache at a fraction of the input price. Providers without caching simply prepend it.
    */
   systemPrefix?: string
   /** Reasoning effort on models that support it (generation runs at `low`: short chat replies) */
@@ -51,7 +51,10 @@ export interface LLMUsage {
   inputTokens: number
   outputTokens: number
   cacheReadTokens?: number
+  /** Every token written to the cache in this call */
   cacheWriteTokens?: number
+  /** Of those, the ones kept for one hour (billed at 2x the input price; the rest at 1.25x) */
+  cacheWrite1hTokens?: number
 }
 
 export interface LLMResponse {

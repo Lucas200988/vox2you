@@ -274,7 +274,11 @@ export class FollowUpExecutor {
       user,
       schema: FollowUpReply,
       schemaName: 'followup',
-      maxTokens: 300,
+      // Two short sentences need little reasoning, as in the replies. The model's thinking counts
+      // toward the limit: 300 tokens cut most answers off mid-JSON, and each one was written twice
+      // (only what is generated is billed, so the room costs nothing).
+      effort: 'low',
+      maxTokens: 1024,
       temperature: 0.6,
     })
     if (!res.data) return skip('compose_failed')

@@ -1,6 +1,7 @@
 /**
  * USD per 1M tokens. Editable; unknown models cost 0 (logged as unknown). `cacheRead` is the multiplier
- * on the input price for prompt-cache hits (0.1 unless listed); cache writes cost 1.25x the input price.
+ * on the input price for prompt-cache hits (0.1 unless listed); cache writes cost 1.25x the input price
+ * when kept for 5 minutes and 2x when kept for one hour.
  */
 export const MODEL_PRICING: Record<string, { input: number; output: number; cacheRead?: number }> = {
   'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.05 },
@@ -38,13 +39,17 @@ export function estimateCostUsd(
   inputTokens: number,
   outputTokens: number,
   cacheReadTokens = 0,
+  /** Every token written to the cache */
   cacheWriteTokens = 0,
+  /** Of those, the ones written with the one-hour lifetime */
+  cacheWrite1hTokens = 0,
 ): number {
   const p = pricingFor(model)
   if (!p) return 0
   const perMillion =
     inputTokens * p.input +
-    cacheWriteTokens * p.input * 1.25 +
+    (cacheWriteTokens - cacheWrite1hTokens) * p.input * 1.25 +
+    cacheWrite1hTokens * p.input * 2 +
     cacheReadTokens * p.input * (p.cacheRead ?? 0.1) +
     outputTokens * p.output
   return Number((perMillion / 1_000_000).toFixed(6))
