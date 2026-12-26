@@ -72,6 +72,14 @@ import { splitBubbles, typingMs } from './pacing.js'
 import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
 import { ackReaction, isClosingAck, leavesCustomerWaiting, restOf, settledHint } from './wrap-up.js'
 import {
+  MIN_STUDENT_AGE,
+  audienceHint,
+  audienceRule,
+  audienceTopic,
+  declinesAge,
+  type AudienceTopic,
+} from './audience.js'
+import {
   PAYMENT_LINK_BY_TEAM,
   PAYMENT_LINK_QUESTION,
   claimsPaymentLink,
@@ -1052,6 +1060,12 @@ export class AgentOrchestrator {
     })
   }
 
+  /** What the customer's message says about the age of whoever would take the course, if anything. */
+  private audience(ctx: AgentContext): AudienceTopic | null {
+    const asked = ctx.memory.recent.findLast((m) => m.direction === 'outbound')?.text
+    return audienceTopic(ctx.text, asked)
+  }
+
   private async generate(ctx: AgentContext, feedback?: ValidationIssue[]) {
     const { providers } = this.deps
     const prompt = await this.prompt(ctx, 'conversation.system')
@@ -1080,9 +1094,14 @@ export class AgentOrchestrator {
     if (this.voiceWanted(ctx, inbound)) hints.push(VOICE_HINT)
     if (justHandedBack(ctx.memory.recent)) hints.push(HANDED_BACK_HINT)
     if (ctx.catalog && ctx.tiers) hints.push(...tierHints(ctx.catalog, ctx.tiers))
+    // the message is about age: the audience rule comes to the front of this reply
+    const audience = this.audience(ctx)
+    if (audience) hints.push(audienceHint(audience, ctx.settings.visitLabel))
+    // a course for someone under the age the unit takes: no invitation to the visit is due
+    const underAge = audience?.age != null && audience.age < MIN_STUDENT_AGE
     // three discovery questions at most, then the invitation to the visit
     const connection =
-      budget || planB || overview || ctx.objection
+      budget || planB || overview || ctx.objection || underAge
         ? null
         : connectionHint({
             state: connectionState(ctx.memory.recent, ctx.settings.visitLabel),
@@ -1186,7 +1205,9 @@ export class AgentOrchestrator {
         confidence: ctx.confidence,
         needsKnowledge: ctx.classification?.needsKnowledge ?? false,
         knowledgeHits: ctx.knowledge.length,
-        answeringAgentQuestion: answersAgentQuestion(ctx.memory.recent),
+        // the answer about ages comes from the audience rule, not from the knowledge base
+        answeringAgentQuestion:
+          answersAgentQuestion(ctx.memory.recent) || this.audience(ctx) !== null,
       })
       if (
         ctx.confidence < ctx.settings.minConfidence &&
@@ -2260,6 +2281,15 @@ export class AgentOrchestrator {
         // nudge goes out asking them for anything
         awaitingTeam:
           ctx.decision === 'reply' && !!ctx.finalReply && leavesCustomerWaiting(ctx.finalReply),
+        // We told the person the unit has no class for that age, and invited them once to come for
+        // themself: no nudge repeats it. Once they are choosing a time for their own visit, the
+        // usual cadence is back.
+        outOfAudience:
+          !['scheduling', 'offer', 'negotiation'].includes(stageKey) &&
+          [
+            ctx.decision === 'reply' ? (ctx.finalReply ?? '') : '',
+            ...m.recent.filter((r) => r.direction === 'outbound').map((r) => r.text),
+          ].some(declinesAge),
         // the customer has just written, so no touch is unanswered yet; the touches that follow
         // this one are chained by the follow-up executor
         attemptsSoFar: 0,
@@ -2709,6 +2739,7 @@ export function sdrModeRules(visitLabel: string): string {
     '- Ao a pessoa escolher um horário, use a ação book_appointment com o iso exato e responda só com uma frase curta e calorosa (se ainda não souber o primeiro nome dela, pergunte depois de confirmar). O sistema anexa a confirmação completa com data, endereço, mapa e orientações. Não retome a venda depois de agendar.',
     '- Só use a ação handoff quando a pessoa pedir claramente para falar com um atendente ou quando houver reclamação; nunca por objeção ou por insistência em preço.',
     '- Não use a ação recommend_product na resposta ao cliente; o programa é definido na visita.',
+    audienceRule('sdr', visitLabel),
   ].join('\n')
 }
 

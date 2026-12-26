@@ -56,8 +56,16 @@ describe('a reply that reads like a person on WhatsApp', () => {
   })
 
   it('aims an ordinary message well below the configured maximum', () => {
-    expect(replyTarget(600)).toBe(280)
+    expect(replyTarget(600)).toBe(240)
     expect(replyTarget(200)).toBe(200)
+  })
+
+  it('asks for the shortest reply that does the job, and for no tip nobody requested', () => {
+    const hint = styleHint({ recent: [], firstName: null, target: 240, max: 600, closer: false })
+    expect(hint).toContain('Quanto mais curto, melhor')
+    expect(hint).toContain('Escute mais do que fala')
+    expect(hint).toContain('nada de dica de oratória, exercício ou conselho que a pessoa não pediu')
+    expect(hint).toContain('Só quando ela pedir uma dica')
   })
 
   it('tells the model the length, the openings it already used and to rest the name', () => {

@@ -231,7 +231,7 @@ Resumo da conversa: {{summary}}
 Últimas mensagens:
 <conversation_history>{{last_messages}}</conversation_history>
 
-Regras: retome o contexto (dor/objetivo), agregue valor (dica, depoimento, informação útil) em vez de só "cobrar", termine com uma pergunta leve ou convite ao próximo passo. Sem pressão, sem inventar preço/prazo/escassez. Não repita o nome.
+Regras: retome o contexto (dor/objetivo) a partir do que a própria pessoa contou, em vez de só "cobrar", sem dica nem conselho que ela não pediu, e termine com uma pergunta leve ou convite ao próximo passo. Sem pressão, sem inventar preço/prazo/escassez. Não repita o nome.
 Responda SOMENTE com JSON: {"reply":"..."}`,
   },
 }
