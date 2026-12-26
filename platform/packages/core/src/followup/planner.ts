@@ -1,5 +1,6 @@
 import type { Classification } from '@vox/shared'
 import { addHours, isQuietHours, nextAllowedTime, toMinutes, toZoned } from '@vox/shared'
+import { FOLLOWUP_AUDIENCE } from '../agent/audience.js'
 import { seededUnit } from '../agent/pacing.js'
 
 export interface FollowUpPlanInput {
@@ -13,6 +14,8 @@ export interface FollowUpPlanInput {
   hasScheduledAppointment: boolean
   /** We told the customer we would come back with an answer: the next message is ours to send */
   awaitingTeam?: boolean
+  /** We told the customer the unit has no class for the age they asked about */
+  outOfAudience?: boolean
   attemptsSoFar: number
   policy: {
     maxAttempts: number
@@ -76,7 +79,7 @@ const DEFAULT_STRATEGIES: Record<string, { delayHours: number; goal: string }> =
     delayHours: 2,
     goal: 'Facilitar a escolha do horário da visita, retomando de onde a marcação parou',
   },
-  asked_later: { delayHours: 72, goal: 'Retomar com leveza e conteúdo de valor' },
+  asked_later: { delayHours: 72, goal: 'Retomar com leveza, a partir do que a pessoa contou' },
   qualified_waiting_payment: {
     delayHours: 5,
     goal: 'Confirmar se conseguiu resolver e oferecer ajuda',
@@ -137,6 +140,9 @@ export function planFollowUp(input: FollowUpPlanInput): FollowUpPlan {
   // the customer is the one waiting: a nudge asking again what they already answered gives the
   // automation away. The team has a task to come back (a follow-up the agent asked for still goes)
   if (input.awaitingTeam) return { schedule: false, reason: 'awaiting_team' }
+  // the unit has no class for that age and the person was invited once to come for themself:
+  // a nudge would only repeat it
+  if (input.outOfAudience) return { schedule: false, reason: 'out_of_audience' }
 
   const intent = input.classification?.intent
   const signals = input.classification?.signals ?? []
@@ -287,7 +293,10 @@ export function followUpDirectives(input: {
     `Esta é a retomada número ${input.touch} desde a última mensagem do cliente${input.closing ? ', e a última antes de a conversa esfriar' : ''}.`,
     'Jeito VOX de atender: alegria e excelência, tom leve e humano, sem cobrança e sem culpa pelo silêncio.',
     'Retome o ponto exato em que a conversa parou e use o que a pessoa contou (dor, objetivo, objeção em aberto). Não recomece do zero, não se reapresente e não repita a saudação.',
-    'Escreva como alguém da equipe escreveria no WhatsApp, em até 3 frases curtas. Não use "passando para", "só para saber", "ainda tem interesse?" nem "muita gente chega aqui".',
+    `Escreva como alguém da equipe escreveria no WhatsApp, em até ${input.closing ? 3 : 2} frases curtas. Não use "passando para", "só para saber", "ainda tem interesse?" nem "muita gente chega aqui".`,
+    // the stored prompt of older versions asks for "valor (dica, depoimento...)": this overrides it
+    'Não mande dica de oratória, exercício nem conselho: a pessoa não pediu. Isso vale mais do que qualquer orientação acima de "agregar valor" com dica. O que reabre a conversa é o que ela mesma contou e uma pergunta fácil de responder.',
+    FOLLOWUP_AUDIENCE,
   ]
   if (input.quoting && !input.closing) {
     const name = input.firstName?.trim()

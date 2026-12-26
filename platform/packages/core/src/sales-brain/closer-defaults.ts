@@ -106,10 +106,10 @@ const RAW: SalesBrainInput = {
       key: 'pais',
       name: 'Pais de crianças e adolescentes',
       description:
-        'Buscam autoestima, desinibição e comunicação para o filho. A conversa e a matrícula são com o responsável.',
-      typicalPains: ['timidez do filho', 'apresentações na escola', 'autoestima'],
-      recommendedProducts: ['kids', 'teens'],
-      discoveryQuestions: ['Quantos anos ele(a) tem e o que você tem percebido no dia a dia?'],
+        'Procuram curso para o filho. A unidade não tem curso para menores de 15 anos no momento: o convite é para o próprio responsável desenvolver a comunicação, porque lidar com filhos hoje pede muita persuasão.',
+      typicalPains: ['timidez do filho', 'conversas difíceis em casa', 'ser ouvido pelos filhos'],
+      recommendedProducts: ['academy'],
+      discoveryQuestions: ['Quantos anos ele(a) tem?'],
     },
     {
       key: 'empresa',
@@ -401,7 +401,7 @@ const RAW: SalesBrainInput = {
     'Campanha, bônus, prazo ou condição especial: só os listados em "Gatilhos de venda autorizados" ou cadastrados na oferta.',
     'Vagas restantes: só o número que aparece no catálogo para a turma.',
     'Empresas (In Company): diagnosticar e encaminhar para proposta sob medida com um consultor.',
-    'Menores de idade (Kids, Teens): a conversa e a matrícula são com o responsável.',
+    'Público: os cursos são para adultos; a partir de 15 anos em alguns casos, avaliados pelo consultor na visita, com o responsável junto. Sem curso para menores de 15 anos no momento: nesse caso, convidar uma vez o responsável a desenvolver a própria comunicação.',
     'Não insistir quando o curso não faz sentido para a pessoa: dizer com sinceridade e deixar a porta aberta.',
   ],
   discountRules: [

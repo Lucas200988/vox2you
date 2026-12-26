@@ -54,6 +54,18 @@ describe('planFollowUp', () => {
     const asked = planFollowUp({ ...base, classification: c(), awaitingTeam: true, agentRequested: { hours: 5, reason: 'x' } })
     expect(asked.scenario).toBe('agent_requested')
   })
+  it('sends no nudge after telling the person there is no class for that age', () => {
+    const out = planFollowUp({ ...base, classification: c(), outOfAudience: true })
+    expect(out).toEqual({ schedule: false, reason: 'out_of_audience' })
+    // a date the customer asked for still holds
+    const later = planFollowUp({
+      ...base,
+      classification: c(),
+      outOfAudience: true,
+      facts: [{ key: 'do_not_contact_until', value: '2026-10-01' }],
+    })
+    expect(later.scenario).toBe('asked_later')
+  })
   it('nudges sooner when the silence comes right after the first reply', () => {
     const first = planFollowUp({ ...base, classification: c(), firstContact: true })
     expect(first.scenario).toBe('first_contact')
@@ -170,6 +182,15 @@ describe('followUpDirectives', () => {
     expect(d).not.toContain('deixe a porta aberta')
     expect(d).not.toContain('Nunca cite preço')
     expect(d).not.toContain('Já foi enviado')
+  })
+  it('asks for no tip nobody requested, a shorter nudge, and the adult audience', () => {
+    const nudge = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: true })
+    expect(nudge).toContain('Não mande dica de oratória, exercício nem conselho')
+    expect(nudge).toContain('em até 2 frases curtas')
+    expect(nudge).toContain('os cursos da unidade são para adultos')
+    const closing = followUpDirectives({ touch: 2, closing: true, previous: [], sdr: true })
+    expect(closing).toContain('Não mande dica de oratória, exercício nem conselho')
+    expect(closing).toContain('em até 3 frases curtas')
   })
   it('makes the first touch an answer to the quoted message', () => {
     const d = followUpDirectives({ touch: 1, closing: false, previous: [], sdr: true, quoting: true, owed: true, firstName: 'Ana', overnight: true })

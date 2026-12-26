@@ -1,5 +1,6 @@
 import type { AgentAction, OfferTier } from '@vox/shared'
 import type { AgentCatalog, AgentCatalogProduct } from '../catalog/product-service.js'
+import { audienceRule } from './audience.js'
 import type { BudgetStep } from './budget.js'
 
 /**
@@ -196,7 +197,7 @@ export function closerModeRules(visitLabel: string, mainCourseName?: string | nu
     '- Objeções (valor, tempo, "vou pensar", "ano que vem", decisor, confiança): contornar é trabalho SEU. Acolha em poucas palavras, sem repetir um acolhimento que já usou, isole ("tirando isso, está aprovado?"), responda com o argumento do <sales_brain> e peça a venda de novo. Nunca repita o mesmo argumento. Você tem até 3 tentativas; não ofereça consultor humano por causa de objeção (o sistema transfere sozinho depois da última).',
     `- Visita mais adiante: se, depois de ver o curso, a pessoa quiser conhecer a escola antes de decidir, ou continuar indecisa depois de duas tentativas, convide de novo para a ${visitLabel} com 2 horários da lista de horários disponíveis e use a ação book_appointment. A visita não tem custo nem compromisso de matrícula.`,
     '- Empresas: para treinamento de equipe (In Company), descubra quantas pessoas, o objetivo e a frente (apresentações, atendimento, liderança ou vendas) e use a ação handoff para um consultor montar a proposta; não cite valor.',
-    '- Crianças e adolescentes: converse com o responsável; a matrícula é feita por ele.',
+    audienceRule('closer', visitLabel),
     '- Contrato, cancelamento, reembolso e nota fiscal: responda só com o que estiver em <knowledge>; sem fonte, diga que a equipe confirma e use a ação handoff.',
     '- Sinceridade: se nenhum curso fizer sentido para a pessoa, diga isso com carinho. O "não" dela é tão bem-vindo quanto o "sim".',
     '- JEITO VOX DE ATENDER: alegria e excelência. Energia e sorriso na voz, comemore o que a pessoa compartilha, chame pelo primeiro nome de vez em quando, agradeça e responda com capricho tudo o que ela perguntar. Ela precisa sentir que foi muito bem atendida, mesmo que não se matricule.',

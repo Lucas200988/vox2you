@@ -8,11 +8,15 @@ import type { MemorySnapshot } from './types.js'
  */
 
 /** Length the agent aims at in an ordinary turn. The configured maximum stays the hard limit. */
-export const REGULAR_REPLY_CHARS = 280
+export const REGULAR_REPLY_CHARS = 240
 
 export function replyTarget(maxReplyChars: number): number {
   return Math.min(maxReplyChars, REGULAR_REPLY_CHARS)
 }
+
+/** Good salespeople listen more than they talk: nobody gets a lesson they did not ask for. */
+export const NO_UNASKED_TIPS =
+  'Escute mais do que fala: nada de dica de oratória, exercício ou conselho que a pessoa não pediu. Só quando ela pedir uma dica, e aí uma só, em uma frase.'
 
 type Recent = MemorySnapshot['recent']
 
@@ -70,7 +74,7 @@ export function styleHint(input: {
     ? 'responda o que a pessoa disse'
     : 'responda o que a pessoa disse e faça a próxima pergunta'
   const parts = [
-    `ESTILO WHATSAPP (obrigatório): escreva como uma pessoa digitando no WhatsApp, não como um texto pronto. De 1 a 3 frases curtas, até ${input.target} caracteres. Uma ideia por mensagem: ${turn}. Não recapitule o que ela acabou de contar, não explique o que não foi perguntado e não junte acolhimento, explicação, convite e pergunta na mesma mensagem. A maioria das mensagens começa direto no assunto, sem frase de abertura ("Que bom!", "Entendi!", "Que legal!"): a alegria aparece nas palavras que você escolhe, não em uma abertura repetida.`,
+    `ESTILO WHATSAPP (obrigatório): escreva como uma pessoa digitando no WhatsApp, não como um texto pronto. Quanto mais curto, melhor: 1 ou 2 frases curtas na maioria das mensagens, 3 no máximo, até ${input.target} caracteres. Uma ideia por mensagem: ${turn}. Não recapitule o que ela acabou de contar, não explique o que não foi perguntado e não junte acolhimento, explicação, convite e pergunta na mesma mensagem. ${NO_UNASKED_TIPS} A maioria das mensagens começa direto no assunto, sem frase de abertura ("Que bom!", "Entendi!", "Que legal!"): a alegria aparece nas palavras que você escolhe, não em uma abertura repetida.`,
   ]
   if (input.closer && input.max > input.target)
     parts.push(

@@ -328,6 +328,7 @@ const RAW: SalesBrainInput = {
     'Preços, parcelamentos e condições apenas do catálogo vigente (quando o modo closer estiver ativo ou para o consultor humano).',
     'Só mencionar campanha, bônus ou condição especial se estiver cadastrada no catálogo ou na base de conhecimento da unidade.',
     'Não citar vagas restantes salvo dado real do catálogo.',
+    'Público: os cursos são para adultos; a partir de 15 anos em alguns casos, avaliados pelo consultor na visita, com o responsável junto. Sem curso para menores de 15 anos no momento: nesse caso, convidar uma vez o responsável a desenvolver a própria comunicação.',
   ],
   discountRules: [
     'Sem desconto autônomo pelo agente.',
@@ -340,7 +341,7 @@ const RAW: SalesBrainInput = {
     'Horário escolhido → confirmar "é um bom dia e um bom horário mesmo?", lembrar que não tem custo nem compromisso de matrícula e que o horário fica reservado para a pessoa.',
     'Visita agendada → agradecer com alegria e chamar pelo nome; o sistema envia data, endereço, mapa e orientações; parar de vender; consultor humano assume na visita.',
     'Objeção → acolher, descobrir a objeção real, responder com o argumento do playbook e terminar com 2 horários. A cada nova resistência, mudar o ângulo. São até 3 tentativas; só depois disso o consultor assume.',
-    'Sem resposta antes de agendar → retomar sempre com um motivo para abrir a conversa, nunca com "e aí, vai agendar?". D+1 dica prática ligada à dor dela; D+3 "ainda faz sentido pra você falar com confiança?"; D+7 lembrar o prazo ou objetivo que ela contou; D+14 mensagem final leve que facilita o não ("seu não agora é tão importante quanto o seu sim") e deixa a porta aberta. Parar se a pessoa pedir.',
+    'Sem resposta antes de agendar → retomar sempre com um motivo para abrir a conversa, nunca com "e aí, vai agendar?". D+1 retomar o que ela contou com uma pergunta fácil de responder (sem dica nem conselho que ela não pediu); D+3 "ainda faz sentido pra você falar com confiança?"; D+7 lembrar o prazo ou objetivo que ela contou; D+14 mensagem final leve que facilita o não ("seu não agora é tão importante quanto o seu sim") e deixa a porta aberta. Parar se a pessoa pedir.',
     'Faltou à visita → convidar para remarcar sem culpa, com 2 horários.',
     'Nunca terminar uma conversa sem uma pergunta ou um próximo passo combinado.',
   ],
