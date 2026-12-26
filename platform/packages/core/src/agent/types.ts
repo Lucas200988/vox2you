@@ -118,9 +118,22 @@ export interface StepRecord {
   model?: string
   tokensIn?: number
   tokensOut?: number
+  /** Prompt tokens read from the provider's cache and written to it (billed apart from tokensIn) */
+  cacheRead?: number
+  cacheWrite?: number
   costUsd?: number
   skipped?: boolean
   note?: string
+}
+
+/** What the model calls of one step used */
+export interface StepUsage {
+  model: string
+  tokensIn: number
+  tokensOut: number
+  costUsd: number
+  cacheRead?: number
+  cacheWrite?: number
 }
 
 /** Mutable pipeline state shared by steps. */
@@ -185,6 +198,8 @@ export interface AgentContext {
   decisionReason: string | null
   confidence: number
   steps: StepRecord[]
+  /** Model usage of each step, kept until the step's record is written */
+  stepUsage: Record<string, StepUsage>
   usage: { inputTokens: number; outputTokens: number; costUsd: number }
   model: string | null
   handoffReason: string | null

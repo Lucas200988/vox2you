@@ -9,9 +9,19 @@ export interface AnthropicProviderOptions {
   /** Effort applied to cheap tasks (classify/extract/summarize) on models that support it */
   cheapTaskEffort?: 'low' | 'medium'
   timeoutMs?: number
+  /**
+   * How long the cached prefix lives. One hour by default: WhatsApp replies come minutes apart, and
+   * a 5-minute entry would be written again (at 1.25x the input price) by most messages. The
+   * one-hour write costs 2x, so `5m` only pays off when messages arrive less than 5 minutes apart.
+   */
+  cacheTtl?: '5m' | '1h'
 }
 
-const CHEAP_TASKS = new Set(['classify', 'extract', 'summarize', 'validate'])
+const CHEAP_TASKS = new Set(['classify', 'extract', 'summarize', 'validate', 'describe_image'])
+// Haiku 5.5 thinks by default and the thinking counts toward max_tokens. The mechanical tasks ran
+// without it on Haiku 4.5 and their token limits are sized for that, so they keep it off (the API
+// accepts that at effort `high` or below, and these tasks run at `low` or `medium`).
+const THINKING_OFF_ON_CHEAP_TASKS = /^claude-haiku-5/
 const SUPPORTS_EFFORT = /^claude-(opus-5|opus-4-[678]|sonnet-5|sonnet-4-6|haiku-5|fable)/
 // Newer models reject non-default sampling parameters (Haiku 5.5 included)
 const SUPPORTS_TEMPERATURE = /^claude-(haiku-4|haiku-3|sonnet-4-5|opus-4-5|3)/
@@ -59,13 +69,17 @@ export class AnthropicLLMProvider implements LLMProvider {
 
   private create(req: LLMRequest, useSchema: boolean) {
     const cheap = req.task ? CHEAP_TASKS.has(req.task) : false
+    const cacheControl =
+      this.opts.cacheTtl === '5m'
+        ? { type: 'ephemeral' as const }
+        : { type: 'ephemeral' as const, ttl: '1h' as const }
     const params: Anthropic.MessageCreateParamsNonStreaming = {
       model: req.model,
       max_tokens: req.maxTokens ?? 1024,
       system: req.systemPrefix
         ? [
-            // stable reference first, cached; the per-message instructions after it stay uncached
-            { type: 'text', text: req.systemPrefix, cache_control: { type: 'ephemeral' } },
+            // stable text first, cached; what belongs to this message comes after it, uncached
+            { type: 'text', text: req.systemPrefix, cache_control: cacheControl },
             ...(req.system ? [{ type: 'text' as const, text: req.system }] : []),
           ]
         : req.system,
@@ -84,6 +98,7 @@ export class AnthropicLLMProvider implements LLMProvider {
       metadata: req.metadata?.['runId'] ? { user_id: req.metadata['runId'] } : undefined,
     }
     if (req.temperature !== undefined && SUPPORTS_TEMPERATURE.test(req.model)) params.temperature = req.temperature
+    if (cheap && THINKING_OFF_ON_CHEAP_TASKS.test(req.model)) params.thinking = { type: 'disabled' }
     if (req.tools?.length) {
       params.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema }))
     }
@@ -106,7 +121,13 @@ export class AnthropicLLMProvider implements LLMProvider {
       if (block.type === 'text') text += block.text
       else if (block.type === 'tool_use') toolCalls.push({ id: block.id, name: block.name, input: (block.input ?? {}) as Record<string, unknown> })
     }
-    const usage = { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens, cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined, cacheWriteTokens: response.usage.cache_creation_input_tokens ?? undefined }
+    const usage = {
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+      cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
+      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? undefined,
+      cacheWrite1hTokens: response.usage.cache_creation?.ephemeral_1h_input_tokens ?? undefined,
+    }
     return {
       text,
       json: req.jsonSchema ? safeJsonParse(text) ?? undefined : undefined,
@@ -121,6 +142,7 @@ export class AnthropicLLMProvider implements LLMProvider {
         usage.outputTokens,
         usage.cacheReadTokens,
         usage.cacheWriteTokens,
+        usage.cacheWrite1hTokens,
       ),
       stopReason: response.stop_reason ?? 'end_turn',
     }

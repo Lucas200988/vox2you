@@ -148,6 +148,9 @@ export interface AgentRunRow {
     model?: string
     tokensIn?: number
     tokensOut?: number
+    cacheRead?: number
+    cacheWrite?: number
+    costUsd?: number
     skipped?: boolean
   }>
   promptVersions: Record<string, number>

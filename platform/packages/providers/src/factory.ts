@@ -33,6 +33,8 @@ export interface ProviderEnv {
   LLM_MODEL_FAST?: string
   LLM_MODEL_SMART?: string
   LLM_MODEL_EVAL?: string
+  /** Lifetime of the cached prompt prefix on Anthropic: `1h` (default) or `5m` */
+  LLM_CACHE_TTL?: string
   EMBEDDING_PROVIDER?: string
   EMBEDDING_MODEL?: string
   KNOWLEDGE_EMBEDDING_DIM?: string
@@ -92,7 +94,7 @@ export interface ProviderStatus {
 }
 
 export function defaultModelRouting(env: ProviderEnv): ModelRouting {
-  const fast = env.LLM_MODEL_FAST ?? 'claude-haiku-4-5'
+  const fast = env.LLM_MODEL_FAST ?? 'claude-haiku-5-5'
   const smart = env.LLM_MODEL_SMART ?? 'claude-sonnet-5-5'
   const evalModel = env.LLM_MODEL_EVAL ?? smart
   return {
@@ -139,7 +141,10 @@ export function createProvidersFromEnv(
       'LLM_PROVIDER=mock com credencial presente: o agente responde com o simulador. Remova LLM_PROVIDER do .env (ou defina anthropic/openai) para usar a chave.',
     )
   if (llmChoice === 'anthropic' && env.ANTHROPIC_API_KEY) {
-    const primary = new AnthropicLLMProvider({ apiKey: env.ANTHROPIC_API_KEY })
+    const primary = new AnthropicLLMProvider({
+      apiKey: env.ANTHROPIC_API_KEY,
+      cacheTtl: env.LLM_CACHE_TTL === '5m' ? '5m' : '1h',
+    })
     llm = env.OPENAI_API_KEY
       ? new FallbackLLMProvider([primary, new OpenAILLMProvider({ apiKey: env.OPENAI_API_KEY })], {
           // By family: a Claude version newer than this code still has a reserve model. An id the

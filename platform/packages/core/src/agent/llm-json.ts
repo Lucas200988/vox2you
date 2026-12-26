@@ -55,6 +55,8 @@ export async function callJson<S extends z.ZodTypeAny>(
       outputTokens: first.usage.outputTokens + retry.usage.outputTokens,
       cacheReadTokens: (first.usage.cacheReadTokens ?? 0) + (retry.usage.cacheReadTokens ?? 0),
       cacheWriteTokens: (first.usage.cacheWriteTokens ?? 0) + (retry.usage.cacheWriteTokens ?? 0),
+      cacheWrite1hTokens:
+        (first.usage.cacheWrite1hTokens ?? 0) + (retry.usage.cacheWrite1hTokens ?? 0),
     },
     costUsd: first.costUsd + retry.costUsd,
     latencyMs: first.latencyMs + retry.latencyMs,

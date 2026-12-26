@@ -27,6 +27,7 @@ import {
   ConversationSummarizer,
 } from './memory.js'
 import { AgentTools } from './tools/index.js'
+import type { LLMUsage } from '../providers/llm.js'
 import type { MessagingProvider } from '../providers/messaging.js'
 import type { AgentContext, AgentDeps, AgentRunInput, AgentRunResult, StepRecord } from './types.js'
 import { ProductService } from '../catalog/product-service.js'
@@ -70,6 +71,7 @@ import {
 import { adHint, loadAdContext, openingHint } from './opening.js'
 import { splitBubbles, typingMs } from './pacing.js'
 import { dropRepeatedOpener, replyTarget, styleHint } from './style.js'
+import { splitSystemPrompt, type PromptParts } from './prompt-parts.js'
 import { ackReaction, isClosingAck, leavesCustomerWaiting, restOf, settledHint } from './wrap-up.js'
 import {
   MIN_STUDENT_AGE,
@@ -447,6 +449,7 @@ export class AgentOrchestrator {
       decisionReason: null,
       confidence: 0,
       steps: [],
+      stepUsage: {},
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       model: null,
       handoffReason: null,
@@ -469,7 +472,8 @@ export class AgentOrchestrator {
     const span = ctx.trace.span({ name })
     try {
       const result = await fn()
-      const rec: StepRecord = { name, ms: Date.now() - started }
+      // the model calls of the step were accounted while it ran
+      const rec: StepRecord = { name, ms: Date.now() - started, ...ctx.stepUsage[name] }
       ctx.steps.push(rec)
       span.end({ output: summarizeForTrace(result) })
       return result
@@ -483,19 +487,29 @@ export class AgentOrchestrator {
   private account(
     ctx: AgentContext,
     stepName: string,
-    res: { usage: { inputTokens: number; outputTokens: number }; costUsd: number; model: string },
+    res: { usage: LLMUsage; costUsd: number; model: string },
   ) {
     ctx.usage.inputTokens += res.usage.inputTokens
     ctx.usage.outputTokens += res.usage.outputTokens
     ctx.usage.costUsd += res.costUsd
+    // Per step, for the audit. The step's record is only written when the step ends, so the numbers
+    // wait here; a reply written twice (the first one rejected by the validation) counts both calls.
+    const used = (ctx.stepUsage[stepName] ??= {
+      model: res.model,
+      tokensIn: 0,
+      tokensOut: 0,
+      costUsd: 0,
+    })
+    used.model = res.model
+    used.tokensIn += res.usage.inputTokens
+    used.tokensOut += res.usage.outputTokens
+    used.costUsd = Number((used.costUsd + res.costUsd).toFixed(6))
+    if (res.usage.cacheReadTokens)
+      used.cacheRead = (used.cacheRead ?? 0) + res.usage.cacheReadTokens
+    if (res.usage.cacheWriteTokens)
+      used.cacheWrite = (used.cacheWrite ?? 0) + res.usage.cacheWriteTokens
     const rec = ctx.steps.find((s) => s.name === stepName)
-    if (rec)
-      Object.assign(rec, {
-        model: res.model,
-        tokensIn: res.usage.inputTokens,
-        tokensOut: res.usage.outputTokens,
-        costUsd: res.costUsd,
-      })
+    if (rec) Object.assign(rec, used)
     ctx.trace
       .generation({ name: stepName, model: res.model })
       .end({ model: res.model, usage: res.usage, costUsd: res.costUsd })
@@ -965,8 +979,8 @@ export class AgentOrchestrator {
   }
 
   /**
-   * The unit's sales brain and catalog: the largest part of the prompt and the same for every message,
-   * so it goes first, marked for prompt caching, and the template points to it.
+   * The unit's sales brain and catalog: the same for every message, so they open the cached prefix
+   * and the template points to them. The fixed instructions follow (`systemParts`).
    */
   private referencePrefix(ctx: AgentContext): string {
     const sdr = ctx.settings.salesMode === 'sdr'
@@ -980,15 +994,16 @@ export class AgentOrchestrator {
     ].join('\n\n')
   }
 
-  private buildSystemPrompt(
-    ctx: AgentContext,
-    promptContent: string,
-    hints: string[] = [],
-    referenceInPrefix = false,
-  ): string {
+  /**
+   * The system prompt in two parts: what is the same for every message of this agent, which goes in
+   * the cached prefix after the reference material, and what belongs to this message alone
+   * (agent/prompt-parts.ts).
+   */
+  private systemParts(ctx: AgentContext, promptContent: string, hints: string[] = []): PromptParts {
     const c = ctx.classification!
     const sdr = ctx.settings.salesMode === 'sdr'
-    const modeHints = [
+    // nothing in this list may depend on the lead, the message or the clock: it is cached
+    const stableHints = [
       sdr
         ? sdrModeRules(ctx.settings.visitLabel)
         : closerModeRules(ctx.settings.visitLabel, mainCourse(ctx.catalog ?? [])?.name),
@@ -1002,6 +1017,8 @@ export class AgentOrchestrator {
         visitDurationMin: ctx.unit.visitDurationMin,
         instagramUrl: ctx.unit.instagramUrl,
       }),
+    ].filter(Boolean)
+    const messageHints = [
       ctx.memory.upcomingAppointment
         ? `VISITA JÁ AGENDADA: ${formatInZone(ctx.memory.upcomingAppointment.startsAt, ctx.unit.timezone, "EEEE dd/MM 'às' HH:mm")} (iso: ${ctx.memory.upcomingAppointment.startsAt.toISOString()}). Se a pessoa quiser mudar o horário, ofereça opções da lista de horários disponíveis e use a ação reschedule_appointment com o iso exato do novo horário. Se quiser cancelar, use cancel_appointment e ofereça reagendar depois. Não crie uma segunda visita.`
         : '',
@@ -1020,43 +1037,45 @@ export class AgentOrchestrator {
         : '',
       ...hints,
     ].filter(Boolean)
-    return PromptRegistry.render(promptContent, {
-      agent_name: ctx.settings.agentName,
-      unit_name: ctx.unit.name,
-      unit_city: ctx.unit.city ?? '',
-      persona: ctx.settings.persona ?? '',
-      tone: ctx.settings.tone ?? '',
-      sales_brain: referenceInPrefix
-        ? '(conteúdo completo no bloco <sales_brain> do material de referência, no início)'
-        : SalesBrainService.render(ctx.salesBrain),
-      catalog_summary: referenceInPrefix
-        ? '(conteúdo completo no bloco <catalog> do material de referência, no início)'
-        : ctx.catalog
-          ? AgentTools.renderCatalog(ctx.catalog, { hidePricing: sdr })
-          : '(catálogo indisponível — não cite valores)',
-      lead_profile: renderLeadProfile(ctx.memory),
-      facts: renderFacts([
-        ...ctx.memory.facts,
-        ...(ctx.extraction?.facts.map((f) => ({
-          id: '',
-          key: f.key,
-          value: f.value,
-          source: f.source,
-          confidence: f.confidence,
-        })) ?? []),
-      ]),
-      conversation_summary: ctx.memory.conversation.summary ?? '(conversa recente, sem resumo)',
-      knowledge: ctx.knowledge.length
-        ? KnowledgeSearchService.render(ctx.knowledge)
-        : '(nenhum trecho relevante recuperado — não invente detalhes de metodologia/política)',
-      stage: ctx.memory.lead
-        ? `${ctx.memory.lead.stageName} (${ctx.memory.lead.stageKey})`
-        : 'novo',
-      now: formatInZone(new Date(), ctx.unit.timezone, 'EEEE, dd/MM/yyyy HH:mm'),
-      // what an ordinary message aims at; the configured maximum is enforced by the guardrails
-      max_chars: replyTarget(ctx.settings.maxReplyChars),
-      max_questions: ctx.settings.maxQuestionsPerReply,
-      mode_hints: modeHints.join('\n'),
+    return splitSystemPrompt({
+      template: promptContent,
+      stable: {
+        agent_name: ctx.settings.agentName,
+        unit_name: ctx.unit.name,
+        unit_city: ctx.unit.city ?? '',
+        persona: ctx.settings.persona ?? '',
+        tone: ctx.settings.tone ?? '',
+        sales_brain:
+          '(conteúdo completo no bloco <sales_brain> do material de referência, no início)',
+        catalog_summary:
+          '(conteúdo completo no bloco <catalog> do material de referência, no início)',
+        // what an ordinary message aims at; the configured maximum is enforced by the guardrails
+        max_chars: replyTarget(ctx.settings.maxReplyChars),
+        max_questions: ctx.settings.maxQuestionsPerReply,
+      },
+      perMessage: {
+        now: formatInZone(new Date(), ctx.unit.timezone, 'EEEE, dd/MM/yyyy HH:mm'),
+        stage: ctx.memory.lead
+          ? `${ctx.memory.lead.stageName} (${ctx.memory.lead.stageKey})`
+          : 'novo',
+        lead_profile: renderLeadProfile(ctx.memory),
+        facts: renderFacts([
+          ...ctx.memory.facts,
+          ...(ctx.extraction?.facts.map((f) => ({
+            id: '',
+            key: f.key,
+            value: f.value,
+            source: f.source,
+            confidence: f.confidence,
+          })) ?? []),
+        ]),
+        conversation_summary: ctx.memory.conversation.summary ?? '(conversa recente, sem resumo)',
+        knowledge: ctx.knowledge.length
+          ? KnowledgeSearchService.render(ctx.knowledge)
+          : '(nenhum trecho relevante recuperado — não invente detalhes de metodologia/política)',
+      },
+      stableHints,
+      messageHints,
     })
   }
 
@@ -1126,7 +1145,7 @@ export class AgentOrchestrator {
         ...(overview ? { longer: COURSE_OVERVIEW_MAX_CHARS } : {}),
       }),
     )
-    const system = this.buildSystemPrompt(ctx, prompt.content, hints, true)
+    const parts = this.systemParts(ctx, prompt.content, hints)
     const model =
       ctx.classification &&
       !COMMERCIAL_INTENTS.has(ctx.classification.intent) &&
@@ -1139,8 +1158,9 @@ export class AgentOrchestrator {
     const res = await callJson(providers.llm, {
       model,
       task: 'generate',
-      systemPrefix: this.referencePrefix(ctx),
-      system,
+      // reference material and fixed instructions: the same for every message, read from the cache
+      systemPrefix: `${this.referencePrefix(ctx)}\n\n${parts.stable}`,
+      system: parts.message,
       // short WhatsApp replies: little reasoning needed, and thinking tokens are billed as output
       effort: 'low',
       user,
